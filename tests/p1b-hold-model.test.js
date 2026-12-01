@@ -271,10 +271,16 @@ test('P1B-CONFIRM-402-ROLLBACK: held credit spent elsewhere -> confirm is 402, t
     ensureUser('p1b-rollback', 1);
     const auth = await post('/api/authorize-patch', 'p1b-rollback', {});
     assert.equal(auth.status, 200);
-    // Spend the held credit through the unrelated deduct endpoint (Q10:
-    // deduct does not respect holds) — the hold is now uncovered.
+    // Recovery Phase 3 STEP 1 (B-P0-2 fix): /api/deduct is now
+    // hold-aware — spending the held credit through it is REFUSED
+    // (402), so the old "spend via deduct" setup no longer works.
+    // Assert that first, then simulate an uncovered hold by zeroing
+    // the stub balance directly (e.g. an admin adjustment) so the
+    // confirm-rollback behavior itself stays covered.
     const d = await post('/api/deduct', 'p1b-rollback', { amount: 1, reason: 'test spend' });
-    assert.equal(d.status, 200, `deduct must be 200, got ${d.status}: ${d.body}`);
+    assert.equal(d.status, 402, `hold-aware deduct must refuse the held credit, got ${d.status}: ${d.body}`);
+    assert.equal((await balance('p1b-rollback')).credits, 1, 'refused deduct must move no money');
+    users.find((x) => x.username === 'p1b-rollback').credits = 0;
     assert.equal((await balance('p1b-rollback')).credits, 0);
     const c = await post('/api/confirm-patch', 'p1b-rollback', { authToken: auth.json.authToken });
     assert.equal(c.status, 402, `uncovered confirm must be 402, got ${c.status}: ${c.body}`);

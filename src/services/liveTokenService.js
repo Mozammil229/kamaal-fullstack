@@ -257,6 +257,58 @@ const LIVE_TOOLS = [
                 name: 'search_news',
                 description: 'Search the internet for the latest news about a topic and report the headlines. Use when the user asks about a specific topic\'s news. Returns numbered headlines with sources — speak them briefly, naming the source; report ONLY what the tool returned, never invent.',
                 parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'News topic to search, e.g. \'Imran Khan\', \'petrol price\', \'Pakistan cricket\'' } }, required: ['query'] }
+            },
+            // Recovery Phase 3 Step 6 (C-02, 2026-12-01) — the 9 declared
+            // tools that were BLOCKED app-side because this token list
+            // never named them. Mirrors the app's VoxLiveTools
+            // declarations exactly (same names, descriptions, params,
+            // required). The app removes them from BLOCKED_TOOLS in the
+            // same step; until this file is deployed the live token
+            // still locks the old 31 (deploy = owner's word).
+            {
+                name: 'ludo_play',
+                description: 'Start a Ludo board game against the AI opponent (you vs AI). Use when the user says \'mere saath Ludo khelo\' / \'play Ludo with me\' / \'Ludo khelo\'. Opens the in-app Ludo game in voice mode.',
+                parameters: { type: 'OBJECT', properties: { difficulty: { type: 'STRING', description: 'AI difficulty: easy, medium or hard. Default medium.' } } }
+            },
+            {
+                name: 'yewala_number',
+                description: 'Show numbered badges on tappable screen items and tap one by voice. Use when the user says \'ye wali\' / \'ye wala\' (which one?), \'number dikhao\' (show numbers), \'number 4 kholo\' (tap number 4), or arrow commands (\'upar\', \'neeche\', \'click karo\').',
+                parameters: { type: 'OBJECT', properties: { utterance: { type: 'STRING', description: 'The user\'s exact utterance, e.g. \'number 4 kholo\'.' } }, required: ['utterance'] }
+            },
+            {
+                name: 'check_capability',
+                description: 'Check whether this device supports a capability BEFORE attempting an action that needs it. Use before picture-in-picture, NFC, biometric, camera OIS, split-screen, or any heavy sustained work. Returns true/false per capability plus the device\'s capability class (FLAGSHIP/MID_HIGH/MID/LOW/LEGACY/RESTRICTED). If a capability is false, do NOT attempt it — tell the user in one Roman Urdu line (e.g. \'Mozammil sir, ye device par picture-in-picture supported nahi hai.\').',
+                parameters: { type: 'OBJECT', properties: { capability: { type: 'STRING', description: 'pip, nfc, biometric, camera_ois, multi_window, thermal_ok, or \'all\' (default)' } }, required: ['capability'] }
+            },
+            {
+                name: 'reply_notification',
+                description: 'Reply to one active notification via its own reply action (e.g. WhatsApp). Explicit instruction only — never auto-replies. The reply text is sent verbatim.',
+                parameters: { type: 'OBJECT', properties: { app: { type: 'STRING', description: 'App name, e.g. WhatsApp' }, sender: { type: 'STRING', description: 'Optional sender name to match' }, text: { type: 'STRING', description: 'Exact reply text' } }, required: ['app', 'text'] }
+            },
+            {
+                name: 'notify_digest',
+                description: 'A metadata-only digest of the active notifications: per-app counts, no message text.',
+                parameters: { type: 'OBJECT', properties: { count: { type: 'NUMBER', description: 'How many apps, 1-10, default 10' } } }
+            },
+            {
+                name: 'read_calendar',
+                description: 'Read calendar events in a date range (max 31 days). READ-ONLY.',
+                parameters: { type: 'OBJECT', properties: { from: { type: 'STRING', description: 'Start, ISO date e.g. 2026-11-12' }, to: { type: 'STRING', description: 'End, ISO date e.g. 2026-11-19' } } }
+            },
+            {
+                name: 'create_calendar_event',
+                description: 'Create one calendar event (title, start, end). The event must be in the future and at most 24 hours long.',
+                parameters: { type: 'OBJECT', properties: { title: { type: 'STRING', description: 'Event name' }, start: { type: 'STRING', description: 'Start, ISO e.g. 2026-11-13T09:00' }, end: { type: 'STRING', description: 'End, ISO e.g. 2026-11-13T10:00' }, location: { type: 'STRING', description: 'Optional place' }, description: { type: 'STRING', description: 'Optional note' } }, required: ['title', 'start', 'end'] }
+            },
+            {
+                name: 'search_sms',
+                description: 'Search the SMS inbox by text and/or sender. Returns sender + date + a short snippet only. READ-ONLY: never sends an SMS.',
+                parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'Text to search for' }, sender: { type: 'STRING', description: 'Sender name or number to match' } } }
+            },
+            {
+                name: 'call_history',
+                description: 'List recent calls: number, contact name when known, type, date, duration. READ-ONLY.',
+                parameters: { type: 'OBJECT', properties: { count: { type: 'NUMBER', description: 'How many, 1-20, default 10' } } }
             }
         ]
     }

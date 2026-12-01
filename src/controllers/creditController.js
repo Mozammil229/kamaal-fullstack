@@ -74,6 +74,18 @@ async function deductCredit(req, res) {
         const user = await User.findOne({ username: targetUser });
         if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
 
+        // Recovery Phase 3 STEP 1 (B-P0-2 fix): hold-aware refusal. A
+        // credit reserved by a live patch hold is NOT spendable here —
+        // spending it would strand the hold and make its confirm fail
+        // 402. Refuse when the amount exceeds credits minus live holds.
+        // (The Android callers of this endpoint are being deleted; the
+        // endpoint stays live for other clients, now hold-safe.)
+        const held = await countLiveHolds(targetUser);
+        const available = (Number(user.credits) || 0) - held;
+        if (decAmt > available) {
+            return res.status(402).json({ success: false, error: 'Insufficient credits. Please upgrade or redeem voucher.' });
+        }
+
         // Deduct using atomic ledger service
         const { user: updatedUser } = await modifyCredits({
             username: targetUser,
@@ -260,7 +272,7 @@ async function confirmPatch(req, res) {
                 try {
                     await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
                 } catch (_) { /* stats are non-critical */ }
-                return res.json({ success: true, confirmed: true, credits: updatedUser.credits, creditsRemaining: updatedUser.credits });
+                return res.json({ success: true, confirmed: true, credits: updatedUser.credits, creditsRemaining: updatedUser.credits, creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username)) });
             } catch (deductErr) {
                 // Fail closed WITHOUT flipping used: roll the flip back so
                 // the token stays live and the client can retry after a
@@ -452,23 +464,35 @@ async function redeemKey(req, res) {
     }
 }
 
+// FG-9 (R-FG9-05): JazzCash/EasyPaisa TIDs are digits-only, exactly 11 or
+// 12 — the same rule the client sheet gates on. Shared with the client
+// gate so both sides enforce the UI's own promise.
+function isValidTransactionId(transactionId) {
+    const tid = String(transactionId || '').trim();
+    return /^\d{11,12}$/.test(tid);
+}
+
 // Submit Payment Proof
 // BH-6 FIX: granted credits come from a SERVER-SIDE plan table — the old
 // `Number(amount) >= 1000 ? 9999999 : 500` let the client mint 9,999,999
 // credits by sending amount=1000.
 const PLAN_CREDITS = { PRO: 500, VIP: 5000, LIFETIME: 9999999 };
 async function submitPaymentProof(req, res) {
-    await connectToDatabase();
-    // v91 (BugHunter backend F22): the 503 guard its siblings have.
-    if (!isDbConnected()) {
-        return res.status(503).json({ success: false, error: 'Database offline.' });
-    }
     const { method, transactionId, amount, requestedPlan, screenshotUrl } = req.body;
     // SECURITY FIX: username from verified JWT only.
     const target = req.user?.username;
     if (!target) return res.status(401).json({ success: false, error: 'Authentication required.' });
-    if (!transactionId) {
-        return res.status(400).json({ success: false, error: 'Username and Transaction ID are required.' });
+    // FG-9 (R-FG9-05): validated BEFORE any DB work so a malformed TID
+    // fails fast with 400 (and is unit-testable without a database).
+    // Replaces the old non-empty-only check — the only protection used to
+    // be the duplicate-TxID 409.
+    if (!isValidTransactionId(transactionId)) {
+        return res.status(400).json({ success: false, error: 'Transaction ID must be 11 or 12 digits.' });
+    }
+    await connectToDatabase();
+    // v91 (BugHunter backend F22): the 503 guard its siblings have.
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
     }
     // v91 (BugHunter DB P1-14): method is an enum — 'JazzCash'/'card' used to
     // 500 on Mongoose validation. Normalise + validate up front (400, not 500).
@@ -536,5 +560,7 @@ module.exports = {
     confirmPatch,
     releasePatch,
     redeemKey,
-    submitPaymentProof
+    submitPaymentProof,
+    // FG-9 (R-FG9-05): exported for tests — the pure TID rule.
+    isValidTransactionId
 };

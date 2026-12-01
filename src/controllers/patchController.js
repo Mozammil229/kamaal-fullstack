@@ -27,6 +27,15 @@ const RECIPE_TTL_MS = 5 * 60 * 1000;
  * after every validation passes, and a failed deduct rolls the flip
  * back, leaving the token usable for a retry after top-up.
  *
+ * Recovery Phase 3 STEP 1 (A' flag-gated commit): with
+ * commitMode === 'confirm' this endpoint does NOT deduct — it atomically
+ * claims the recipe slot on the live hold (method '' -> recipe.method,
+ * hold extended to 30 min) and issues the recipe against the still-live
+ * hold. The deduction then happens at POST /api/confirm-patch after the
+ * patch succeeds on-device (release-patch frees the hold on failure), so
+ * a failed/abandoned patch costs nothing. Without the flag the legacy
+ * deduct-at-issue behavior above is unchanged.
+ *
  * Crypto envelope (all fresh per request — this is the replay protection):
  *   1. recipeId  = uuid, nonce = 12 random bytes, aesKey = 32 random bytes
  *   2. recipe JSON (from src/patch/methods.js) encrypted with AES-256-GCM
@@ -50,7 +59,7 @@ async function requestRecipe(req, res) {
     const username = req.user?.username;
     if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
 
-    const { method, devicePubkeyPem, deviceId, subMode, authToken } = req.body || {};
+    const { method, devicePubkeyPem, deviceId, subMode, authToken, commitMode } = req.body || {};
     const recipe = getRecipe(method);
     if (!recipe) {
         return res.status(400).json({ success: false, error: 'Unknown patch method. Use "normal", "pro", "method3", "method4", "method5" or "method6".' });
@@ -115,49 +124,79 @@ async function requestRecipe(req, res) {
             await User.updateOne({ _id: user._id }, { $set: { deviceId: cleanDevice } });
         }
 
-        // P-1b (D-12c) — COMMIT the hold: atomically consume the live
-        // authorization, then deduct 1. The flip is the single-winner
-        // lock shared with confirm-patch, so this token can commit
-        // exactly once across both endpoints. If the deduct cannot
-        // happen, roll the flip back (fail closed: no recipe, no charge,
-        // token stays usable) instead of issuing a recipe for free.
-        const authRecord = await PatchAuthorization.findOneAndUpdate(
-            { token: authToken.trim(), username, used: false, expiresAt: { $gt: new Date() } },
-            { $set: { used: true, method: recipe.method } },
-            { new: true }
-        );
-        if (!authRecord) {
-            return res.status(400).json({ success: false, error: 'Patch authorization missing, already used, or expired. Call /api/authorize-patch first.' });
-        }
-        try {
-            await modifyCredits({
-                username,
-                amount: -1,
-                type: 'usage_deduct',
-                description: 'Credit deducted for video_patch (request-recipe commit)',
-                adminUser: 'System'
-            });
-        } catch (deductErr) {
+        // Recovery Phase 3 STEP 1 (A' flag-gated commit, B-P0-1 fix):
+        // commitMode === 'confirm' claims the recipe slot WITHOUT
+        // deducting — the credit moves only at POST /api/confirm-patch
+        // after the patch succeeds on-device, and POST /api/release-patch
+        // frees the hold on failure/cancel. A failed/abandoned patch
+        // therefore costs NOTHING (credits iron rule). The claim is
+        // atomic on {used:false, method:''} so one authorization can
+        // mint at most one recipe; claiming also extends the hold to
+        // 30 minutes so a long on-device remux cannot expire the token
+        // before confirm (B-P1-1). Absent/other commitMode keeps the
+        // legacy behavior below byte-for-byte (flip + deduct + stats +
+        // rollback at issue) so old clients are unaffected.
+        if (commitMode === 'confirm') {
+            const claimed = await PatchAuthorization.findOneAndUpdate(
+                { token: authToken.trim(), username, used: false, method: '', expiresAt: { $gt: new Date() } },
+                { $set: { method: recipe.method, expiresAt: new Date(Date.now() + 30 * 60 * 1000) } },
+                { new: true }
+            );
+            if (!claimed) {
+                const existing = await PatchAuthorization.findOne({ token: authToken.trim(), username });
+                if (existing && !existing.used && existing.method) {
+                    return res.status(400).json({ success: false, error: 'Recipe already issued for this authorization.' });
+                }
+                return res.status(400).json({ success: false, error: 'Patch authorization missing, already used, or expired. Call /api/authorize-patch first.' });
+            }
+            // NO modifyCredits, NO stats inc in this branch — the hold
+            // stays live (used:false) until confirm-patch commits it.
+        } else {
+            // P-1b (D-12c) — COMMIT the hold (legacy path): atomically
+            // consume the live authorization, then deduct 1. The flip is
+            // the single-winner lock shared with confirm-patch, so this
+            // token can commit exactly once across both endpoints. If the
+            // deduct cannot happen, roll the flip back (fail closed: no
+            // recipe, no charge, token stays usable) instead of issuing
+            // a recipe for free.
+            const authRecord = await PatchAuthorization.findOneAndUpdate(
+                { token: authToken.trim(), username, used: false, method: '', expiresAt: { $gt: new Date() } },
+                { $set: { used: true, method: recipe.method } },
+                { new: true }
+            );
+            if (!authRecord) {
+                return res.status(400).json({ success: false, error: 'Patch authorization missing, already used, or expired. Call /api/authorize-patch first.' });
+            }
             try {
-                await PatchAuthorization.findOneAndUpdate(
-                    { token: authToken.trim(), username, used: true },
-                    { $set: { used: false, method: '' } },
-                    { new: true }
-                );
-            } catch (rollbackErr) {
-                console.error('[request-recipe] deduct failed AND flip rollback failed:', rollbackErr.message);
+                await modifyCredits({
+                    username,
+                    amount: -1,
+                    type: 'usage_deduct',
+                    description: 'Credit deducted for video_patch (request-recipe commit)',
+                    adminUser: 'System'
+                });
+            } catch (deductErr) {
+                try {
+                    await PatchAuthorization.findOneAndUpdate(
+                        { token: authToken.trim(), username, used: true },
+                        { $set: { used: false, method: '' } },
+                        { new: true }
+                    );
+                } catch (rollbackErr) {
+                    console.error('[request-recipe] deduct failed AND flip rollback failed:', rollbackErr.message);
+                }
+                if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
+                    return res.status(402).json({ success: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                }
+                throw deductErr;
             }
-            if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
-                return res.status(402).json({ success: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
-            }
-            throw deductErr;
+            // v91 (BugHunter backend F7): stats as best-effort atomic $inc,
+            // never a whole-doc save after the money moved. The patch count
+            // lands at COMMIT time now, not authorize.
+            try {
+                await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
+            } catch (_) { /* stats are non-critical */ }
         }
-        // v91 (BugHunter backend F7): stats as best-effort atomic $inc,
-        // never a whole-doc save after the money moved. The patch count
-        // lands at COMMIT time now, not authorize.
-        try {
-            await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
-        } catch (_) { /* stats are non-critical */ }
 
         const recipeId = crypto.randomUUID();
         const nonce = crypto.randomBytes(12);
