@@ -42,6 +42,9 @@ const socialRoutes = require('./routes/socialRoutes');
 // MULTI-AGENT P1 — ops audit trail: POST/GET /api/ops/audit (internal key
 // or admin JWT). Mounted before socialRoutes (see mount comment below).
 const opsRoutes = require('./routes/opsRoutes');
+// PROFILE ARCHITECTURE (2026-12-02) — encrypted PWA patch-engine key:
+// GET /api/engine/key (JWT-authenticated, fail-closed when unconfigured).
+const engineRoutes = require('./routes/engineRoutes');
 const authController = require('./controllers/authController');
 const { authenticateUser } = require('./middleware/auth');
 const { loginRateLimit } = require('./routes/authRoutes');
@@ -125,6 +128,8 @@ if (process.env.NODE_ENV !== 'production') {
 // 1. Core API Route Mounts
 app.use('/api/auth', authRoutes);
 app.use('/api', creditRoutes);
+// PROFILE ARCHITECTURE (2026-12-02): GET /api/engine/key.
+app.use('/api', engineRoutes);
 app.use('/api', configRoutes);
 app.use('/api', chatRoutes);
 app.use('/api', aiRoutes);

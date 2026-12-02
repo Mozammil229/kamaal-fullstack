@@ -123,6 +123,10 @@ function toSafeUser(u) {
         tag: require('../services/socialTagService').computeSocialTag(u.creditsEarned),
         isPro: u.isPro,
         is_pro: u.isPro,
+        // PROFILE ARCHITECTURE (2026-12-02): account-status display —
+        // true only for Google-created accounts (email verified by
+        // construction). Password accounts stay false (no fake badge).
+        googleLinked: !!u.googleLinked,
         status: u.status,
         tier: u.tier,
         plan: u.proPlan,

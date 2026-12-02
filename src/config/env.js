@@ -75,5 +75,11 @@ module.exports = {
     // ships in the frontend bundle too; it is an identifier, not a
     // secret), so a code default is safe. Override via GOOGLE_CLIENT_ID
     // in the Vercel dashboard if the client ever changes.
-    GOOGLE_CLIENT_ID: (process.env.GOOGLE_CLIENT_ID || '645791023875-imbubgfcfks5i1dbaodd0rd0er7ts8i8.apps.googleusercontent.com').trim()
+    GOOGLE_CLIENT_ID: (process.env.GOOGLE_CLIENT_ID || '645791023875-imbubgfcfks5i1dbaodd0rd0er7ts8i8.apps.googleusercontent.com').trim(),
+    // PROFILE ARCHITECTURE (2026-12-02) — AES-256 key (base64, 32 bytes)
+    // that decrypts the PWA patch-engine bundle (engine-<keyId>.enc).
+    // Served ONLY by GET /api/engine/key to JWT-authenticated users.
+    // NO code default: unset = endpoint fails closed (503). The value
+    // lives in the Vercel environment, never in git.
+    ENGINE_ENCRYPTION_KEY: (process.env.ENGINE_ENCRYPTION_KEY || '').trim()
 };
