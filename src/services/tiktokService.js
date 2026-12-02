@@ -188,10 +188,24 @@ async function fetchWithTimeout(url, options) {
 // Resolve a vm./vt. short link to its canonical URL by following
 // redirects. ONLY the final URL is read — the response body is never
 // parsed (no scraping). Returns the parsed target of the final URL.
+// Per-hop host validation (BugHunter P2): every hop's host is checked
+// against TIKTOK_HOSTS BEFORE fetching it, so a redirect chain can
+// never bounce the server at a non-TikTok host (SSRF hardening). A hop
+// that leaves the allowlist aborts with the same upstream-error path
+// as any other resolution failure.
 async function resolveShortLink(url, options) {
     const fetchImpl = (options && options.fetchImpl) || fetch;
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        let hopHost;
+        try {
+            hopHost = (new URL(current).hostname || '').toLowerCase();
+        } catch (_) {
+            throw new TikTokError(502, 'TIKTOK_UNREACHABLE', "TikTok isn't responding right now. Try again shortly.");
+        }
+        if (!TIKTOK_HOSTS.has(hopHost)) {
+            throw new TikTokError(502, 'TIKTOK_UNREACHABLE', "TikTok isn't responding right now. Try again shortly.");
+        }
         const res = await fetchWithTimeout(current, { fetchImpl, redirect: 'manual' });
         if (res.status >= 300 && res.status < 400) {
             const location = res.headers && typeof res.headers.get === 'function'

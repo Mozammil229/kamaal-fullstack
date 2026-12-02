@@ -23,7 +23,7 @@ process.env.ADMIN_JWT_SECRET = 'test-admin-jwt-secret-tiktok';
 process.env.NODE_ENV = 'test';
 
 const tiktokService = require('../src/services/tiktokService');
-const { TikTokError, parseInput, getProfile, getVideo, clearCache } = tiktokService;
+const { TikTokError, parseInput, getProfile, getVideo, resolveShortLink, clearCache } = tiktokService;
 
 // ---------------------------------------------------------------------------
 // Mock fetch helpers
@@ -233,6 +233,89 @@ describe('tiktok service: profile lookup', () => {
         const fetchImpl = async () => jsonResponse(200, PROFILE_OEMBED);
         const { data } = await getProfile('https://www.tiktok.com/@scout2015/video/6718335390845095173', { fetchImpl });
         assert.equal(data.username, 'scout2015');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Service: short-link redirect host validation (BugHunter P2 — SSRF hardening)
+// ---------------------------------------------------------------------------
+
+describe('tiktok service: short-link redirect host validation', () => {
+    before(() => clearCache());
+
+    it('redirect leaving the allowlist aborts and never fetches the foreign host', async () => {
+        const calls = [];
+        const fetchImpl = async (url) => {
+            calls.push(url);
+            if (url.startsWith('https://vm.tiktok.com/')) {
+                return redirectResponse('https://evil.example.com/@scout2015');
+            }
+            return jsonResponse(200, '<html>foreign</html>');
+        };
+        await assert.rejects(
+            () => resolveShortLink('https://vm.tiktok.com/ZMabcdef/', { fetchImpl }),
+            (e) => e instanceof TikTokError && e.status === 502 && e.code === 'TIKTOK_UNREACHABLE'
+        );
+        // Only the short link itself was fetched — the foreign host was not.
+        assert.equal(calls.length, 1);
+        assert.ok(calls.every((u) => !u.includes('evil.example.com')));
+    });
+
+    it('second hop leaving the allowlist aborts before fetching the foreign host', async () => {
+        const calls = [];
+        const fetchImpl = async (url) => {
+            calls.push(url);
+            if (url.startsWith('https://vm.tiktok.com/')) {
+                return redirectResponse('https://www.tiktok.com/@scout2015');
+            }
+            if (url.startsWith('https://www.tiktok.com/@scout2015')) {
+                return redirectResponse('https://evil.example.com/steal');
+            }
+            return jsonResponse(200, '<html>foreign</html>');
+        };
+        await assert.rejects(
+            () => resolveShortLink('https://vm.tiktok.com/ZMabcdef/', { fetchImpl }),
+            (e) => e instanceof TikTokError && e.status === 502 && e.code === 'TIKTOK_UNREACHABLE'
+        );
+        assert.equal(calls.length, 2);
+        assert.ok(calls.every((u) => !u.includes('evil.example.com')));
+    });
+
+    it('initial URL on a foreign host aborts without any fetch', async () => {
+        const calls = [];
+        const fetchImpl = async (url) => {
+            calls.push(url);
+            return jsonResponse(200, '<html>foreign</html>');
+        };
+        await assert.rejects(
+            () => resolveShortLink('https://evil.example.com/ZMabcdef/', { fetchImpl }),
+            (e) => e instanceof TikTokError && e.status === 502 && e.code === 'TIKTOK_UNREACHABLE'
+        );
+        assert.equal(calls.length, 0);
+    });
+
+    it('legitimate multi-hop chain (vt -> vm -> www) still resolves', async () => {
+        const calls = [];
+        const fetchImpl = async (url) => {
+            calls.push(url);
+            if (url.startsWith('https://vt.tiktok.com/')) {
+                return redirectResponse('https://vm.tiktok.com/ZMabcdef/');
+            }
+            if (url.startsWith('https://vm.tiktok.com/')) {
+                return redirectResponse('https://www.tiktok.com/@scout2015');
+            }
+            return jsonResponse(200, '<html>landing page</html>');
+        };
+        const target = await resolveShortLink('https://vt.tiktok.com/ZMabcdef/', { fetchImpl });
+        assert.equal(target.kind, 'profile');
+        assert.equal(target.username, 'scout2015');
+        assert.equal(calls.length, 3);
+        for (const u of calls) {
+            assert.ok(
+                ['vt.tiktok.com', 'vm.tiktok.com', 'www.tiktok.com'].includes(new URL(u).hostname),
+                `fetched host must be allowlisted: ${u}`
+            );
+        }
     });
 });
 
