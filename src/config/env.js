@@ -69,5 +69,11 @@ module.exports = {
     // accepted — see opsRoutes.js). Set in the Vercel dashboard
     // (Production) at deploy time; NEVER in git. Optional: when unset, only
     // the admin-JWT path works.
-    OPS_INTERNAL_KEY: (process.env.OPS_INTERNAL_KEY || '').trim()
+    OPS_INTERNAL_KEY: (process.env.OPS_INTERNAL_KEY || '').trim(),
+    // ANTIGRAVITY LOGIN (2026-12-02) — Google Sign-In audience for
+    // POST /api/auth/google. This is the PUBLIC OAuth web client ID (it
+    // ships in the frontend bundle too; it is an identifier, not a
+    // secret), so a code default is safe. Override via GOOGLE_CLIENT_ID
+    // in the Vercel dashboard if the client ever changes.
+    GOOGLE_CLIENT_ID: (process.env.GOOGLE_CLIENT_ID || '645791023875-imbubgfcfks5i1dbaodd0rd0er7ts8i8.apps.googleusercontent.com').trim()
 };

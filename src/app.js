@@ -53,8 +53,15 @@ const app = express();
 // Vercel API origin only — the PWA origin is added by the operator once
 // hosting (H-01) is answered. Requests with no Origin (Android app, curl)
 // are always allowed; a disallowed Origin gets no ACAO header.
-const CORS_ALLOWED_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS || 'https://kamaal-fullstack-ten.vercel.app')
+const CORS_ALLOWED_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS || 'https://kamaal-fullstack-ten.vercel.app,https://kamaal-patcher-antigravity.vercel.app')
     .split(',').map(s => s.trim()).filter(Boolean);
+// ANTIGRAVITY LOGIN (2026-12-02): local dev origins for the Antigravity PWA
+// (Vite dev/preview) — non-production only, never widened on Vercel.
+if (process.env.NODE_ENV !== 'production') {
+    for (const devOrigin of ['http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173', 'http://127.0.0.1:4173']) {
+        if (!CORS_ALLOWED_ORIGINS.includes(devOrigin)) CORS_ALLOWED_ORIGINS.push(devOrigin);
+    }
+}
 app.use(cors({
     origin: (origin, cb) => {
         if (!origin) return cb(null, true);

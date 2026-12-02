@@ -14,7 +14,8 @@
 //
 // Exempt (session-establishing, no authenticated session exists yet):
 //   POST /api/pwa/auth/login, POST /api/pwa/auth/refresh,
-//   POST /api/admin/login, POST /api/auth/login, POST /api/login.
+//   POST /api/admin/login, POST /api/auth/login, POST /api/login,
+//   POST /api/auth/google.
 // Everything else state-changing (POST/PUT/DELETE/PATCH) under /api with
 // an access or admin cookie requires header X-CSRF-Token to equal the
 // `kamaal_csrf` cookie value (compared on SHA-256 digests, timing-safe).
@@ -33,7 +34,8 @@ const EXEMPT_PATHS = new Set([
     'POST /pwa/auth/refresh',
     'POST /admin/login',
     'POST /auth/login',
-    'POST /login'
+    'POST /login',
+    'POST /auth/google'
 ]);
 
 function csrfGuard(req, res, next) {

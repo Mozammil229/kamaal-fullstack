@@ -458,6 +458,164 @@ async function login(req, res) {
     }
 }
 
+// ANTIGRAVITY LOGIN (2026-12-02) — Google Sign-In for the web PWA.
+//
+// The client sends the Google ID token (credential) it got from Google
+// Identity Services. We verify it server-side against Google's tokeninfo
+// endpoint (no google-auth-library dependency in this backend) and check
+// audience + issuer + expiry + verified email ourselves. The ID token is
+// NEVER logged. On success the user gets the SAME session shape as
+// password login: {success, message, token, user} with a generateToken()
+// JWT — the PWA stores it exactly like a password-login token.
+//
+// Find-or-create is keyed on the verified Google email: an existing app
+// account with that email logs straight in (same user as Android); a new
+// email creates an account with a sanitized, uniqueness-suffixed username
+// derived from the email prefix and a random unusable password hash
+// (password login can never succeed on a Google-only account).
+
+const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
+
+async function verifyGoogleIdToken(idToken) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let resp;
+    try {
+        resp = await fetch(`${GOOGLE_TOKENINFO_URL}?id_token=${encodeURIComponent(idToken)}`, {
+            signal: controller.signal
+        });
+    } finally {
+        clearTimeout(timer);
+    }
+    if (!resp.ok) return null;
+    const payload = await resp.json().catch(() => null);
+    if (!payload) return null;
+    // tokeninfo returns strings; be strict about every claim we rely on.
+    if (payload.aud !== env.GOOGLE_CLIENT_ID) return null;
+    if (payload.iss !== 'accounts.google.com' && payload.iss !== 'https://accounts.google.com') return null;
+    const exp = Number(payload.exp);
+    if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) return null;
+    if (payload.email_verified !== 'true' && payload.email_verified !== true) return null;
+    const email = String(payload.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return { email, name: String(payload.name || '').trim() };
+}
+
+// Email prefix -> a username register would accept: lowercase a-z0-9_,
+// 3-24 chars. Truncated to 20 so a uniqueness suffix still fits.
+function sanitizeGoogleUsername(email) {
+    let base = String(email).split('@')[0].toLowerCase()
+        .replace(/[^a-z0-9_]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 20)
+        .replace(/_+$/g, '');
+    if (base.length < 3) base = (base + '_user').slice(0, 20);
+    return base;
+}
+
+async function googleLogin(req, res) {
+    await connectToDatabase();
+    let conf;
+    try {
+        const { getActiveConfig } = require('./configController');
+        conf = await getActiveConfig();
+    } catch (_) {
+        return res.status(503).json({ success: false, error: 'Database offline. Please try again.' });
+    }
+    if (conf?.maintenance?.enabled) {
+        return res.status(503).json({ success: false, error: conf.maintenance.message });
+    }
+
+    const idToken = String(req.body?.idToken || req.body?.credential || '').trim();
+    if (!idToken) {
+        return res.status(400).json({ success: false, error: 'Google credential is required.' });
+    }
+
+    const { isDbConnected } = require('../config/db');
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline. Google login requires database connection.' });
+    }
+
+    try {
+        const googleUser = await verifyGoogleIdToken(idToken);
+        if (!googleUser) {
+            return res.status(401).json({ success: false, error: 'Google sign-in could not be verified.' });
+        }
+
+        let user = await User.findOne({ email: googleUser.email });
+        if (!user) {
+            // First Google sign-in for this email: create the account with
+            // the same defaults register uses (signup credits, referral
+            // code, trial plan). passwordHash is required by the schema —
+            // a bcrypt hash of a random secret nobody knows.
+            const { deriveReferralCode } = require('./referralController');
+            const baseCredits = conf?.defaultSignupCredits ?? 2;
+            const base = sanitizeGoogleUsername(googleUser.email);
+            let created = null;
+            for (let attempt = 0; attempt < 50 && !created; attempt++) {
+                const candidate = attempt === 0 ? base : `${base}_${attempt + 1}`.slice(0, 24);
+                if (!/^[a-z0-9_]{3,24}$/.test(candidate)) continue;
+                // Explicit existence check first — never rely solely on the
+                // unique index throwing (index-build lag on a fresh DB
+                // would otherwise allow a duplicate username).
+                const taken = await User.findOne({ username: candidate }).select('_id').lean();
+                if (taken) continue;
+                try {
+                    created = await User.create({
+                        username: candidate,
+                        name: (googleUser.name || candidate).slice(0, 60),
+                        email: googleUser.email,
+                        phone: '',
+                        passwordHash: hashPassword(crypto.randomBytes(32).toString('hex')),
+                        token: '',
+                        deviceId: '',
+                        displayKamalId: '',
+                        credits: baseCredits,
+                        referralCode: deriveReferralCode(candidate, ''),
+                        referredBy: '',
+                        status: 'active',
+                        tier: 'FREE',
+                        proPlan: 'trial',
+                        planExpiry: ''
+                    });
+                } catch (e) {
+                    // Duplicate key (username raced or email raced): if the
+                    // email now exists, that row is the user; otherwise try
+                    // the next suffix.
+                    if (e && e.code === 11000) {
+                        const raced = await User.findOne({ email: googleUser.email });
+                        if (raced) { created = raced; break; }
+                        continue;
+                    }
+                    throw e;
+                }
+            }
+            if (!created) {
+                return res.status(500).json({ success: false, error: 'Could not create an account for this Google sign-in.' });
+            }
+            user = created;
+        }
+
+        if (user.status === 'banned') {
+            return res.status(403).json({ success: false, error: `Account Suspended: ${user.banReason || 'Policy violation'}` });
+        }
+
+        const token = generateToken(user.username);
+        await User.updateOne({ _id: user._id }, { $set: { token, lastActiveAt: new Date() } });
+        user.token = token;
+
+        return res.json({
+            success: true,
+            message: 'Login authorized.',
+            token,
+            user: toSafeUser(user)
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 // Verify Controller (JWT-authenticated; username from verified token ONLY.
 // BH-1 FIX: the ?username= / body.username fallback is removed — it let
 // anyone verify-as / enumerate any user without a token.)
@@ -497,6 +655,7 @@ async function userLogout(req, res) {
 module.exports = {
     register,
     login,
+    googleLogin,
     verify,
     userLogout,
     serverPubkey,
@@ -509,5 +668,10 @@ module.exports = {
     toSafeUser,
     generateToken,
     normalizeLoginIdentifier,
-    hashPassword
+    hashPassword,
+    // ANTIGRAVITY LOGIN test hooks (same pattern as middleware/auth's
+    // _localRevocationCount): let the suite assert the Google tokeninfo
+    // claim checks + username sanitization without a real Google token.
+    verifyGoogleIdToken,
+    sanitizeGoogleUsername
 };

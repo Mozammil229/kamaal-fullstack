@@ -30,6 +30,10 @@ function loginRateLimit(req, res, next) {
 
 router.post('/register', registerRateLimit, authController.register);
 router.post('/login', loginRateLimit, authController.login);
+// ANTIGRAVITY LOGIN (2026-12-02): Google Sign-In — verifies the ID token
+// server-side, find-or-creates by verified email, same session shape as
+// password login. Same per-IP throttle as /login.
+router.post('/google', loginRateLimit, authController.googleLogin);
 // v91 (BugHunter frontback F7): the app never called logout — the token
 // stayed valid after the user "logged out". The app now calls this on logout.
 router.post('/logout', authenticateUser, authController.userLogout);
