@@ -544,6 +544,17 @@ async function googleLogin(req, res) {
         }
 
         let user = await User.findOne({ email: googleUser.email });
+        // Pre-hijack guard: password register stores emails UNVERIFIED, so
+        // an account that merely claims this email is not proof of
+        // ownership. Only accounts created via Google (googleLinked) may
+        // sign in with Google; password accounts keep password login.
+        if (user && !user.googleLinked) {
+            return res.status(409).json({
+                success: false,
+                error: 'This email is already registered with a password. Please login with your username and password.',
+                code: 'PASSWORD_ACCOUNT_EXISTS'
+            });
+        }
         if (!user) {
             // First Google sign-in for this email: create the account with
             // the same defaults register uses (signup credits, referral
@@ -568,6 +579,7 @@ async function googleLogin(req, res) {
                         email: googleUser.email,
                         phone: '',
                         passwordHash: hashPassword(crypto.randomBytes(32).toString('hex')),
+                        googleLinked: true,
                         token: '',
                         deviceId: '',
                         displayKamalId: '',

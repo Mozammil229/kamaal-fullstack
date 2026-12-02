@@ -138,6 +138,23 @@ describe('POST /api/auth/google', () => {
         assert.equal(json.user.username, 'john_2');
     });
 
+    it('409s when the email belongs to a password-created account (pre-hijack guard)', async () => {
+        await User.create({
+            username: 'pwuser', name: 'Password User', email: 'pwuser@example.com',
+            passwordHash: '$2a$10$abcdefghijklmnopqrstuv', credits: 2
+        });
+        tokeninfoPayload = goodPayload('pwuser@example.com', 'PW User');
+        const { status, json } = await postGoogle({ idToken: 'fake' });
+        assert.equal(status, 409);
+        assert.equal(json.success, false);
+        assert.equal(json.code, 'PASSWORD_ACCOUNT_EXISTS');
+    });
+
+    it('marks Google-created accounts googleLinked', async () => {
+        const row = await User.findOne({ email: 'ali.raza+test@example.com' });
+        assert.equal(row.googleLinked, true);
+    });
+
     it('the issued token authenticates GET /api/me as the same user', async () => {
         tokeninfoPayload = goodPayload('ali.raza+test@example.com', 'Ali Raza');
         const { json } = await postGoogle({ idToken: 'fake' });

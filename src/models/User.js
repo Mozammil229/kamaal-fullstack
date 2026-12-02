@@ -10,6 +10,12 @@ const UserSchema = new mongoose.Schema({
     preferredLanguage: { type: String, enum: ['en', 'ur', 'pa'], default: 'en' },
     // SECURITY: never returned by default — must be explicitly selected.
     passwordHash: { type: String, required: true, select: false },
+    // ANTIGRAVITY LOGIN (2026-12-02): true only for accounts CREATED via
+    // Google Sign-In (POST /api/auth/google). Password register stores the
+    // email unverified, so a Google sign-in must never silently land in a
+    // password-created account that merely claims the same email
+    // (pre-hijack) — googleLogin answers 409 for those instead.
+    googleLinked: { type: Boolean, default: false },
     token: { type: String, default: '' },
     deviceId: { type: String, default: '', index: true },
     credits: { type: Number, default: 2 },
