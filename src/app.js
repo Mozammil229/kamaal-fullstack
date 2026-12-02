@@ -45,6 +45,9 @@ const opsRoutes = require('./routes/opsRoutes');
 // PROFILE ARCHITECTURE (2026-12-02) — encrypted PWA patch-engine key:
 // GET /api/engine/key (JWT-authenticated, fail-closed when unconfigured).
 const engineRoutes = require('./routes/engineRoutes');
+// TIKTOK ANALYZER (2026-12-02) — Mode A oEmbed proxy:
+// GET /api/tiktok/profile, GET /api/tiktok/video (JWT + rate-limited).
+const tiktokRoutes = require('./routes/tiktokRoutes');
 const authController = require('./controllers/authController');
 const { authenticateUser } = require('./middleware/auth');
 const { loginRateLimit } = require('./routes/authRoutes');
@@ -130,6 +133,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api', creditRoutes);
 // PROFILE ARCHITECTURE (2026-12-02): GET /api/engine/key.
 app.use('/api', engineRoutes);
+// TIKTOK ANALYZER (2026-12-02): GET /api/tiktok/profile + /video.
+app.use('/api', tiktokRoutes);
 app.use('/api', configRoutes);
 app.use('/api', chatRoutes);
 app.use('/api', aiRoutes);
