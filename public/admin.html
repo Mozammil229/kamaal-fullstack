@@ -878,6 +878,22 @@
     </div>
 
     <!-- ============================================================== -->
+    <!-- MODAL: IN-PAGE CONFIRM (replaces native confirm() — 2026-12-04) -->
+    <!-- Native confirm() is auto-dismissed by automated browsers, so   -->
+    <!-- destructive actions silently never ran. This modal is driven   -->
+    <!-- by adminConfirm() below; z-70 so it also works above userModal. -->
+    <!-- ============================================================== -->
+    <div id="adminConfirmModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" onclick="if(event.target===this)adminConfirmAnswer(false)">
+        <div class="glass-card w-full max-w-sm rounded-2xl border border-gray-700 p-6 shadow-2xl">
+            <p id="adminConfirmMsg" class="text-sm text-white font-bold mb-5 break-all"></p>
+            <div class="flex items-center justify-end space-x-2">
+                <button id="adminConfirmCancel" onclick="adminConfirmAnswer(false)" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-gray-300 font-bold transition">Cancel</button>
+                <button id="adminConfirmOk" onclick="adminConfirmAnswer(true)" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 border border-red-500/40 px-4 py-2 rounded-xl text-xs font-bold transition">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
     <!-- MODAL 3: OWNER AUTHENTICATION OVERLAY -->
     <!-- ============================================================== -->
     <div id="loginOverlay" class="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex items-center justify-center p-4">
@@ -952,6 +968,7 @@
         <div class="mt-4 flex flex-col sm:flex-row gap-3">
             <input type="text" id="webUserSearchInput" oninput="renderWebUsers()" placeholder="Search by email or username..." class="flex-1 bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none">
             <span id="webUsersCount" class="text-xs text-gray-400 self-center">—</span>
+            <button id="webUsersDeleteSelectedBtn" onclick="deleteSelectedWebUsers()" disabled class="glass-card hover:bg-red-500/20 px-3 py-2 rounded-xl text-xs text-red-300 font-bold transition border border-red-500/30 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid fa-trash mr-1"></i> Delete selected (0)</button>
         </div>
         <p id="webUsersMsg" class="text-xs text-gray-500 mt-3 hidden"></p>
         <div class="glass-card rounded-2xl overflow-hidden border border-gray-800/80 mt-3">
@@ -959,6 +976,7 @@
                 <table class="w-full text-left text-xs">
                     <thead>
                         <tr class="border-b border-gray-800/80 text-gray-400">
+                            <th class="px-4 py-3 font-bold w-10"><input type="checkbox" id="webUsersSelectAll" onchange="toggleSelectAllWebUsers(this.checked)" class="accent-red-400 w-4 h-4 align-middle" title="Select all visible"></th>
                             <th class="px-4 py-3 font-bold">Email</th>
                             <th class="px-4 py-3 font-bold">Status</th>
                             <th class="px-4 py-3 font-bold">Created</th>
@@ -967,7 +985,7 @@
                         </tr>
                     </thead>
                     <tbody id="webUsersTableBody" class="divide-y divide-gray-800/60 font-medium">
-                        <tr><td colspan="5" class="px-4 py-8 text-center text-gray-500">Loading web users...</td></tr>
+                        <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">Loading web users...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -1085,6 +1103,11 @@
 
         // Site admin — patcher-site web users (2026-11-09).
         let allWebUsersData = [];
+        // Multi-select delete (2026-12-04): selection keyed by "source:id"
+        // so it survives re-renders (search filter) and can never point at
+        // the wrong row — deletes are resolved from allWebUsersData by key.
+        const selectedWebUsers = new Set();
+        const webUserKey = (id, source) => (source || 'web') + ':' + id;
 
         async function loadWebUsers() {
             const msg = document.getElementById('webUsersMsg');
@@ -1093,6 +1116,9 @@
                 const data = await res.json();
                 if (data.success) {
                     allWebUsersData = data.users || [];
+                    // Prune selections for rows that no longer exist.
+                    const live = new Set(allWebUsersData.map(u => webUserKey(u.id, u.source === 'app' ? 'app' : 'web')));
+                    for (const k of [...selectedWebUsers]) if (!live.has(k)) selectedWebUsers.delete(k);
                     msg.classList.add('hidden');
                     renderWebUsers();
                 } else {
@@ -1111,7 +1137,8 @@
             document.getElementById('webUsersCount').innerText = rows.length + ' of ' + allWebUsersData.length + ' users';
             const body = document.getElementById('webUsersTableBody');
             if (!rows.length) {
-                body.innerHTML = '<tr><td colspan="5" class="px-4 py-8 text-center text-gray-500">No users found.</td></tr>';
+                body.innerHTML = '<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No users found.</td></tr>';
+                syncWebUserSelectionUI(rows);
                 return;
             }
             body.innerHTML = rows.map(u => {
@@ -1123,6 +1150,7 @@
                 const sub = u.email && u.username ? '<div class="text-[10px] text-gray-500">@' + escapeHtml(u.username) + '</div>' : '';
                 const tag = '<span class="px-1.5 py-0.5 rounded text-[9px] font-black ' + (source === 'app' ? 'bg-sky-500/20 text-sky-300' : 'bg-violet-500/20 text-violet-300') + '">' + source.toUpperCase() + '</span>';
                 return '<tr>' +
+                    '<td class="px-4 py-3"><input type="checkbox" class="accent-red-400 w-4 h-4 align-middle" ' + (selectedWebUsers.has(webUserKey(u.id, source)) ? 'checked ' : '') + 'onchange="toggleWebUserSelected(\'' + u.id + '\', \'' + source + '\', this.checked)"></td>' +
                     '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + '</td>' +
                     '<td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (disabled ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300') + '">' + (disabled ? 'DISABLED' : 'ACTIVE') + '</span></td>' +
                     '<td class="px-4 py-3 text-gray-400">' + escapeHtml(created) + '</td>' +
@@ -1132,6 +1160,78 @@
                         '<button onclick="deleteWebUser(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
                     '</td></tr>';
             }).join('');
+            syncWebUserSelectionUI(rows);
+        }
+
+        // Reflect selection state in the header checkbox + Delete button.
+        // `visibleRows` = currently filtered rows (select-all scope).
+        function syncWebUserSelectionUI(visibleRows) {
+            const btn = document.getElementById('webUsersDeleteSelectedBtn');
+            if (btn) {
+                btn.innerHTML = '<i class="fa-solid fa-trash mr-1"></i> Delete selected (' + selectedWebUsers.size + ')';
+                btn.disabled = selectedWebUsers.size === 0 || _deletingSelectedWebUsers;
+            }
+            const all = document.getElementById('webUsersSelectAll');
+            if (all) {
+                const visibleSelected = (visibleRows || []).filter(u => selectedWebUsers.has(webUserKey(u.id, u.source === 'app' ? 'app' : 'web'))).length;
+                all.checked = visibleRows && visibleRows.length > 0 && visibleSelected === visibleRows.length;
+                all.indeterminate = visibleSelected > 0 && visibleSelected < (visibleRows || []).length;
+            }
+        }
+
+        function visibleWebUserRows() {
+            const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
+            return allWebUsersData.filter(u => !q || (u.email || '').toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q));
+        }
+
+        function toggleWebUserSelected(id, source, checked) {
+            const key = webUserKey(id, source);
+            if (checked) selectedWebUsers.add(key); else selectedWebUsers.delete(key);
+            syncWebUserSelectionUI(visibleWebUserRows());
+        }
+
+        function toggleSelectAllWebUsers(checked) {
+            // Applies to currently visible (filtered) rows only.
+            for (const u of visibleWebUserRows()) {
+                const key = webUserKey(u.id, u.source === 'app' ? 'app' : 'web');
+                if (checked) selectedWebUsers.add(key); else selectedWebUsers.delete(key);
+            }
+            renderWebUsers();
+        }
+
+        let _deletingSelectedWebUsers = false;
+        async function deleteSelectedWebUsers() {
+            if (_deletingSelectedWebUsers || selectedWebUsers.size === 0) return;
+            // Resolve targets from data by key — never from DOM positions.
+            const targets = allWebUsersData.filter(u => selectedWebUsers.has(webUserKey(u.id, u.source === 'app' ? 'app' : 'web')));
+            if (!targets.length) { selectedWebUsers.clear(); syncWebUserSelectionUI(visibleWebUserRows()); return; }
+            const names = targets.map(u => u.username ? '@' + u.username : (u.email || u.id));
+            const shown = names.slice(0, 20).join(', ') + (names.length > 20 ? ', +' + (names.length - 20) + ' more' : '');
+            _deletingSelectedWebUsers = true; // guard before the await (BugHunter F-2)
+            if (!(await adminConfirm('Delete ' + targets.length + ' selected user(s)? This cannot be undone.\n' + shown, 'Delete'))) {
+                _deletingSelectedWebUsers = false;
+                syncWebUserSelectionUI(visibleWebUserRows());
+                return;
+            }
+            syncWebUserSelectionUI(visibleWebUserRows());
+            let deleted = 0, failed = 0;
+            for (const u of targets) {
+                const source = u.source === 'app' ? 'app' : 'web';
+                try {
+                    const res = await fetch('/api/web/admin/users/' + encodeURIComponent(u.id) + '?source=' + encodeURIComponent(source), {
+                        method: 'DELETE',
+                        headers: getAuthHeaders()
+                    });
+                    const data = await res.json();
+                    if (data.success) { deleted++; selectedWebUsers.delete(webUserKey(u.id, source)); }
+                    else failed++;
+                } catch (err) { failed++; }
+            }
+            _deletingSelectedWebUsers = false;
+            const msg = document.getElementById('webUsersMsg');
+            msg.innerText = 'Deleted ' + deleted + ' user(s)' + (failed ? ', failed ' + failed + '.' : '.');
+            msg.classList.remove('hidden');
+            loadWebUsers();
         }
 
         async function setWebUserDisabled(id, disabled, source) {
@@ -1149,8 +1249,42 @@
             }
         }
 
+        // In-page confirm modal (2026-12-04): replaces native confirm(),
+        // which automated browsers auto-dismiss (deletes silently never
+        // ran). Returns a Promise<boolean>; the caller's own id/args stay
+        // in its call frame, so the modal can never act on the wrong row.
+        let _adminConfirmResolve = null;
+        function adminConfirm(message, confirmLabel) {
+            return new Promise((resolve) => {
+                if (_adminConfirmResolve) _adminConfirmResolve(false);
+                _adminConfirmResolve = resolve;
+                document.getElementById('adminConfirmMsg').innerText = message;
+                const okBtn = document.getElementById('adminConfirmOk');
+                const cancelBtn = document.getElementById('adminConfirmCancel');
+                okBtn.innerText = confirmLabel || 'Confirm';
+                okBtn.disabled = false;
+                cancelBtn.disabled = false;
+                document.getElementById('adminConfirmModal').classList.remove('hidden');
+            });
+        }
+        function adminConfirmAnswer(ok) {
+            const okBtn = document.getElementById('adminConfirmOk');
+            const cancelBtn = document.getElementById('adminConfirmCancel');
+            okBtn.disabled = true; // no double-submit
+            cancelBtn.disabled = true;
+            document.getElementById('adminConfirmModal').classList.add('hidden');
+            const resolve = _adminConfirmResolve;
+            _adminConfirmResolve = null;
+            if (resolve) resolve(!!ok);
+        }
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && _adminConfirmResolve) adminConfirmAnswer(false);
+        });
+
         async function deleteWebUser(id, source) {
-            if (!confirm('Delete this user? They will no longer be able to log in.')) return;
+            const row = allWebUsersData.find(u => u.id === id && (u.source === 'app' ? 'app' : 'web') === (source || 'web'));
+            const who = row ? (row.username ? '@' + row.username : (row.email || 'this user')) : 'this user';
+            if (!(await adminConfirm('Delete ' + who + '? They will no longer be able to log in. This cannot be undone.', 'Delete'))) return;
             try {
                 const res = await fetch('/api/web/admin/users/' + encodeURIComponent(id) + '?source=' + encodeURIComponent(source || 'web'), {
                     method: 'DELETE',
@@ -1317,9 +1451,9 @@
         // server-side: structured/XML features return 403 BETA_REQUIRED
         // for users without it.
         async function toggleBeta(username, makeMember) {
-            if (!confirm(makeMember
+            if (!(await adminConfirm(makeMember
                 ? `Approve @${username} as a BETA member? They will get access to beta features (Story Video XML).`
-                : `Remove BETA membership from @${username}?`)) return;
+                : `Remove BETA membership from @${username}?`, makeMember ? 'Approve' : 'Remove'))) return;
             try {
                 const res = await fetch('/api/admin/user/update', {
                     method: 'POST',
@@ -1423,17 +1557,20 @@
 
         async function unlockUserDevice() {
             if (!selectedUser) return;
-            if (!confirm(`Are you sure you want to unlock physical device binding for @${selectedUser.username}?`)) return;
+            // Capture before the await (BugHunter F-1): the modal is async,
+            // so the global selectedUser could change while it is pending.
+            const username = selectedUser.username;
+            if (!(await adminConfirm(`Are you sure you want to unlock physical device binding for @${username}?`, 'Unlock'))) return;
 
             try {
                 const res = await fetch('/api/admin/user/update', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ username: selectedUser.username, resetDevice: true })
+                    body: JSON.stringify({ username, resetDevice: true })
                 });
                 const data = await res.json();
                 if (data.success) {
-                    alert(`Device lock released for @${selectedUser.username}!`);
+                    alert(`Device lock released for @${username}!`);
                     document.getElementById('modalDeviceText').innerText = 'Device: Unbound';
                     fetchUsers();
                 } else {
@@ -1989,7 +2126,7 @@
         }
 
         async function deleteCrashReport(id) {
-            if (!confirm('Delete this crash report?')) return;
+            if (!(await adminConfirm('Delete this crash report?', 'Delete'))) return;
             try {
                 const res = await fetch('/api/admin/crash-reports/' + encodeURIComponent(id), {
                     method: 'DELETE',
@@ -2007,7 +2144,7 @@
         }
 
         async function clearCrashReports() {
-            if (!confirm('Delete ALL crash reports? This cannot be undone.')) return;
+            if (!(await adminConfirm('Delete ALL crash reports? This cannot be undone.', 'Delete ALL'))) return;
             try {
                 const res = await fetch('/api/admin/crash-reports', {
                     method: 'DELETE',
@@ -2134,7 +2271,7 @@
         }
 
         async function encKeyGenerate() {
-            if (!confirm('Generate a new encryption key on the server? It is never shown — not even once.')) return;
+            if (!(await adminConfirm('Generate a new encryption key on the server? It is never shown — not even once.', 'Generate'))) return;
             encKeySetMsg('Generating...', false);
             try { await encKeyPost({ generate: true }); } catch (e) { encKeySetMsg(e.message, true); }
         }
@@ -2233,7 +2370,7 @@
         document.getElementById('apkChatgptForm').addEventListener('submit', (e) => { e.preventDefault(); apkAddProvider('chatgpt'); });
 
         async function apkRevokeProvider(id) {
-            if (!confirm('Revoke this pool key? It will stop being used immediately.')) return;
+            if (!(await adminConfirm('Revoke this pool key? It will stop being used immediately.', 'Revoke'))) return;
             try {
                 const res = await fetch('/api/admin/apikeys/provider-key/revoke', {
                     method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ id })
@@ -2279,7 +2416,7 @@
         }
 
         async function apkRevokeKamaal(rowId) {
-            if (!confirm('Revoke this Kamaal API key? Outside calls with it will stop working.')) return;
+            if (!(await adminConfirm('Revoke this Kamaal API key? Outside calls with it will stop working.', 'Revoke'))) return;
             try {
                 const res = await fetch('/api/admin/apikeys/kamaal-key/revoke', {
                     method: 'POST', headers: getAuthHeaders(),
