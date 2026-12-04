@@ -27,4 +27,16 @@ function isValidProPlan(plan) {
     return PRO_PLAN_ENUM.includes(String(plan || '').trim().toLowerCase());
 }
 
-module.exports = { mapPlanToEnum, isValidProPlan, PRO_PLAN_ENUM };
+// OWNER PACKAGES (2026-12-04): the credit bundles (10 credits Rs 200,
+// 100 credits Rs 1000) grant CREDITS ONLY — they are not subscription
+// plans. Approving one must not silently set isPro/proPlan/tier/
+// planExpiry (mapPlanToEnum would default the unknown vocabulary to
+// 'monthly' — a silent over-grant, BugHunter P2 2026-12-04). The admin
+// approve path checks this when no explicit setPlan was passed.
+const CREDITS_ONLY_PACKAGES = ['CREDITS_10', 'CREDITS_100'];
+
+function isCreditsOnlyPackage(plan) {
+    return CREDITS_ONLY_PACKAGES.includes(String(plan || '').trim().toUpperCase());
+}
+
+module.exports = { mapPlanToEnum, isValidProPlan, PRO_PLAN_ENUM, CREDITS_ONLY_PACKAGES, isCreditsOnlyPackage };

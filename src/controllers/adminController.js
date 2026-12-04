@@ -408,8 +408,13 @@ async function reviewPayment(req, res) {
             // 'LIFETIME') was assigned raw to the strict proPlan enum — the
             // save threw ValidationError on EVERY default approval (500, proof
             // stuck pending). Map first, assign second.
-            const { mapPlanToEnum } = require('../services/planService');
-            const grantedPlan = mapPlanToEnum(setPlan || proof.requestedPlan || 'PRO');
+            const { mapPlanToEnum, isCreditsOnlyPackage } = require('../services/planService');
+            // OWNER PACKAGES (2026-12-04, BugHunter P2): a credit-bundle
+            // proof (CREDITS_10/CREDITS_100) approved WITHOUT an explicit
+            // setPlan grants credits ONLY — no isPro/proPlan/tier/expiry
+            // over-grant. An explicit admin setPlan still wins.
+            const creditsOnly = !setPlan && isCreditsOnlyPackage(proof.requestedPlan);
+            const grantedPlan = creditsOnly ? null : mapPlanToEnum(setPlan || proof.requestedPlan || 'PRO');
 
             // v91 (BugHunter backend F8 / DB P1-4): CLAIM the proof atomically
             // FIRST (status:'pending' guard) — two concurrent approves used
@@ -429,17 +434,18 @@ async function reviewPayment(req, res) {
                 // v91: ONE atomic grant ($inc credits/earned + $set plan).
                 const { computeSocialTag } = require('../services/socialTagService');
                 const newEarned = (Number(user.creditsEarned) || 0) + grantedCredits;
+                const setFields = { tag: computeSocialTag(newEarned) };
+                if (!creditsOnly) {
+                    setFields.isPro = true;
+                    setFields.proPlan = grantedPlan;
+                    setFields.tier = 'VIP';
+                    setFields.planExpiry = 'Lifetime';
+                }
                 const updatedUser = await User.findOneAndUpdate(
                     { _id: user._id },
                     {
                         $inc: { credits: grantedCredits, creditsEarned: grantedCredits },
-                        $set: {
-                            isPro: true,
-                            proPlan: grantedPlan,
-                            tier: 'VIP',
-                            planExpiry: 'Lifetime',
-                            tag: computeSocialTag(newEarned)
-                        }
+                        $set: setFields
                     },
                     { new: true }
                 );
@@ -452,8 +458,8 @@ async function reviewPayment(req, res) {
                         type: 'payment_approval',
                         creditsChange: grantedCredits,
                         newBalance: updatedUser ? updatedUser.credits : user.credits + grantedCredits,
-                        plan: grantedPlan,
-                        planExpiry: 'Lifetime',
+                        plan: grantedPlan || proof.requestedPlan || '',
+                        planExpiry: creditsOnly ? (user.planExpiry || '') : 'Lifetime',
                         description: `Payment Proof Approved (${proof.method.toUpperCase()} - PKR ${proof.amount}, TxID: ${proof.transactionId})`,
                         adminUser: req.adminUser || '👑 Master Admin'
                     });
@@ -465,7 +471,9 @@ async function reviewPayment(req, res) {
                         channel: 'global',
                         sender: '👑 Owner',
                         recipient: proof.username,
-                        text: `🎉 Congratulations! Your payment of PKR ${proof.amount} has been APPROVED. ${grantedCredits} Credits & ${grantedPlan} Plan are active!`,
+                        text: creditsOnly
+                            ? `🎉 Congratulations! Your payment of PKR ${proof.amount} has been APPROVED. ${grantedCredits} Credits are active!`
+                            : `🎉 Congratulations! Your payment of PKR ${proof.amount} has been APPROVED. ${grantedCredits} Credits & ${grantedPlan} Plan are active!`,
                         isOwner: true,
                         timestamp: Date.now()
                     });

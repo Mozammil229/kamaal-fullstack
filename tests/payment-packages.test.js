@@ -82,6 +82,22 @@ describe('getPlans (GET /api/plans)', () => {
     });
 });
 
+describe('isCreditsOnlyPackage (admin approve must not over-grant)', () => {
+    const { isCreditsOnlyPackage } = require('../src/services/planService');
+    it('credit bundles are credits-only', () => {
+        assert.equal(isCreditsOnlyPackage('CREDITS_10'), true);
+        assert.equal(isCreditsOnlyPackage('CREDITS_100'), true);
+        assert.equal(isCreditsOnlyPackage('credits_10'), true);
+    });
+    it('plan vocabulary is NOT credits-only', () => {
+        assert.equal(isCreditsOnlyPackage('PRO'), false);
+        assert.equal(isCreditsOnlyPackage('VIP'), false);
+        assert.equal(isCreditsOnlyPackage('LIFETIME'), false);
+        assert.equal(isCreditsOnlyPackage(''), false);
+        assert.equal(isCreditsOnlyPackage(undefined), false);
+    });
+});
+
 describe('submitPaymentProof price enforcement (pre-DB)', () => {
     it('rejects wrong amount for CREDITS_10 with 400', async () => {
         const res = mockRes();
