@@ -1850,9 +1850,18 @@
                                 ${p.status}
                             </span>
                         </div>
+                        ${p.userName ? `<p class="text-xs text-gray-400">Name: <strong class="text-gray-200">${escapeHtml(p.userName)}</strong></p>` : ''}
+                        <p class="text-xs text-gray-300">Package: <strong class="text-sky-300">${escapeHtml(p.requestedPlan || '')}</strong>${p.requestedCredits ? ` <span class="text-gray-400">(${p.requestedCredits} credits)</span>` : ''}</p>
                         <p class="text-xs text-gray-300">Method: <strong class="uppercase text-emerald-400">${p.method}</strong></p>
                         <p class="text-xs text-gray-300">Amount: <strong>PKR ${p.amount}</strong></p>
                         <p class="text-xs text-gray-300 font-mono">TxID: <span class="text-sky-300">${p.transactionId}</span></p>
+                        <p class="text-[10px] text-gray-500">${p.createdAt ? new Date(p.createdAt).toLocaleString() : ''}</p>
+                        ${p.hasScreenshot ? `
+                            <button onclick="viewScreenshot('${p._id}', this)" class="mt-2 w-full bg-sky-600/80 hover:bg-sky-500 text-white font-bold py-1.5 rounded-xl text-xs">
+                                View Screenshot
+                            </button>
+                            <div id="shot-${p._id}" class="hidden mt-2"></div>
+                        ` : (p.screenshotUrl ? `<p class="text-xs mt-2"><a href="${escapeHtml(p.screenshotUrl)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : '')}
 
                         ${p.status === 'pending' ? `
                             <div class="flex space-x-2 mt-4">
@@ -1867,6 +1876,36 @@
                     </div>
                 `).join('');
             } catch (_) {}
+        }
+
+        // Payment screenshot (2026-12-04): fetched one-by-one from the
+        // admin-only endpoint; the list payload never carries image bytes.
+        async function viewScreenshot(proofId, btn) {
+            const box = document.getElementById('shot-' + proofId);
+            if (!box) return;
+            if (!box.classList.contains('hidden')) {
+                box.classList.add('hidden');
+                if (btn) btn.textContent = 'View Screenshot';
+                return;
+            }
+            if (btn) btn.textContent = 'Loading…';
+            try {
+                const res = await fetch('/api/admin/payments/' + proofId + '/screenshot', {
+                    headers: getAuthHeaders()
+                });
+                const data = await res.json();
+                if (data.success && data.screenshotData) {
+                    box.innerHTML = '<img src="' + data.screenshotData + '" alt="Payment screenshot" class="w-full rounded-xl border border-gray-700">';
+                    box.classList.remove('hidden');
+                    if (btn) btn.textContent = 'Hide Screenshot';
+                } else {
+                    alert(data.error || 'No screenshot for this proof.');
+                    if (btn) btn.textContent = 'View Screenshot';
+                }
+            } catch (err) {
+                alert(err.message);
+                if (btn) btn.textContent = 'View Screenshot';
+            }
         }
 
         async function reviewPayment(proofId, approve, credits, plan) {
