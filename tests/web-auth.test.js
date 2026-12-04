@@ -156,7 +156,10 @@ describe('web register/login', () => {
     let h;
     beforeEach(() => {
         model = makeStubModel();
-        h = createWebAuthHandlers({ WebUserModel: model, db: onlineDb });
+        // ADMIN WEB-USERS FIX (2026-12-04): handlers also merge app/PWA
+        // (User model) rows — inject an empty app stub so these web-only
+        // assertions stay web-only (merge behavior: web-admin-users-merge.test.js).
+        h = createWebAuthHandlers({ WebUserModel: model, AppUserModel: makeStubModel([]), db: onlineDb });
     });
 
     it('register: 201 + token + safe user; hash is bcrypt, never returned', async () => {
@@ -322,7 +325,10 @@ describe('web admin handlers', () => {
             makeUser('a@kamaal.test', 'correct-password'),
             makeUser('b@kamaal.test', 'correct-password')
         ]);
-        h = createWebAuthHandlers({ WebUserModel: model, db: onlineDb });
+        // ADMIN WEB-USERS FIX (2026-12-04): handlers also merge app/PWA
+        // (User model) rows — inject an empty app stub so these web-only
+        // assertions stay web-only (merge behavior: web-admin-users-merge.test.js).
+        h = createWebAuthHandlers({ WebUserModel: model, AppUserModel: makeStubModel([]), db: onlineDb });
     });
 
     it('list: safe users only, no hashes; update flips status; delete removes', async () => {

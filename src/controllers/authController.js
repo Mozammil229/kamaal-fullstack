@@ -13,6 +13,16 @@ function hashPassword(password) {
     return bcrypt.hashSync(String(password), 10);
 }
 
+// ADMIN WEB-USERS FIX (2026-12-04): record which client registered the
+// account, from the x-kamaal-client header. Allowlist only; anything else
+// (including a missing header — every current client) records ''. Pure
+// display/filter marker for the admin panel; never used for auth.
+const REGISTERED_VIA_VALUES = ['web', 'android', 'ios'];
+function registeredViaFromReq(req) {
+    const raw = String((req && req.headers && req.headers['x-kamaal-client']) || '').trim().toLowerCase();
+    return REGISTERED_VIA_VALUES.includes(raw) ? raw : '';
+}
+
 function legacySha256(password) {
     return crypto.createHash('sha256').update(String(password)).digest('hex');
 }
@@ -301,6 +311,7 @@ async function register(req, res) {
             credits: baseCredits,
             referralCode: userReferral,
             referredBy: referralCode || '',
+            registeredVia: registeredViaFromReq(req),
             status: 'active',
             tier: 'FREE',
             proPlan: 'trial',
@@ -590,6 +601,7 @@ async function googleLogin(req, res) {
                         credits: baseCredits,
                         referralCode: deriveReferralCode(candidate, ''),
                         referredBy: '',
+                        registeredVia: registeredViaFromReq(req),
                         status: 'active',
                         tier: 'FREE',
                         proPlan: 'trial',
@@ -689,5 +701,7 @@ module.exports = {
     // _localRevocationCount): let the suite assert the Google tokeninfo
     // claim checks + username sanitization without a real Google token.
     verifyGoogleIdToken,
-    sanitizeGoogleUsername
+    sanitizeGoogleUsername,
+    // ADMIN WEB-USERS FIX (2026-12-04) test hook.
+    registeredViaFromReq
 };

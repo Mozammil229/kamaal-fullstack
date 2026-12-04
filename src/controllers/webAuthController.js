@@ -6,7 +6,12 @@
 // app auth system (src/controllers/authController.js + User model):
 //   - own collection (WebUser / 'webusers'), own JWT (type:'web'),
 //   - own middleware (src/middleware/webAuth.js),
-//   - the app User model is never read or written here, and vice versa.
+//   - register/login/me never read or write the app User model.
+// ADMIN EXCEPTION (2026-12-04): the site-admin handlers at the bottom
+// (list/update/delete) ALSO read/write the app User collection, because
+// the Antigravity PWA registers its users there (authController) — the
+// panel showed "0 of 0" while PWA users existed. Rows are merged and
+// tagged source:'web'|'app'; update/delete act on the row's own model.
 // Passwords: bcrypt (salt rounds 10, same as the app). Passwords and
 // hashes are NEVER logged and NEVER returned in any response.
 // Login failures always answer the SAME generic message (unknown email,
@@ -25,6 +30,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const DefaultWebUser = require('../models/WebUser');
+const DefaultAppUser = require('../models/User');
 
 const WEB_TOKEN_TTL = '7d';
 const GENERIC_LOGIN_ERROR = 'Invalid email or password.';
@@ -67,15 +73,43 @@ function toSafeWebUser(u) {
     return {
         id: u._id ? u._id.toString() : undefined,
         email: u.email,
+        username: null,
         status: u.status,
         lastLoginAt: u.lastLoginAt || null,
         createdAt: u.createdAt,
-        updatedAt: u.updatedAt
+        updatedAt: u.updatedAt,
+        source: 'web'
+    };
+}
+
+// ADMIN WEB-USERS FIX (2026-12-04): same allowlist shape for app/PWA
+// accounts (User model). Field mapping for the panel: lastActiveAt is
+// the app's last-login stamp; status 'banned' maps to the panel's
+// 'disabled' vocabulary; email may be '' (username-only accounts) — the
+// panel falls back to '@username'. NEVER includes passwordHash/token/
+// customGeminiKey/fcmToken — this mapper only copies the fields below
+// (passwordHash/customGeminiKey/fcmToken are also select:false in the
+// schema; token is not, so this allowlist is its barrier).
+function toSafeAppUser(u) {
+    if (!u) return null;
+    return {
+        id: u._id ? u._id.toString() : undefined,
+        email: u.email || '',
+        username: u.username || null,
+        status: u.status === 'banned' ? 'disabled' : 'active',
+        lastLoginAt: u.lastActiveAt || null,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt || u.lastActiveAt || null,
+        source: 'app',
+        registeredVia: u.registeredVia || ''
     };
 }
 
 function createWebAuthHandlers(deps = {}) {
     const WebUserModel = deps.WebUserModel || DefaultWebUser;
+    // Admin handlers only. deps.AppUserModel === null disables the app
+    // side (tests); undefined uses the real User model.
+    const AppUserModel = deps.AppUserModel === null ? null : (deps.AppUserModel || DefaultAppUser);
     const db = deps.db || { connect: connectToDatabase, isConnected: isDbConnected };
 
     async function ensureDb(res) {
@@ -151,16 +185,36 @@ function createWebAuthHandlers(deps = {}) {
 
     // --- Site admin (admin panel "Site" section; admin JWT only) ---
 
+    // ADMIN WEB-USERS FIX (2026-12-04): merged list — patcher-site
+    // WebUser rows + app/PWA User rows, each tagged with its source,
+    // newest first. The PWA registers into the User collection, so a
+    // WebUser-only list showed "0 of 0" while PWA users existed.
     async function listWebUsers(req, res) {
         try {
             if (!(await ensureDb(res))) return;
-            const docs = await WebUserModel.find({}).sort({ createdAt: -1 });
-            const users = docs.map(toSafeWebUser);
+            const webDocs = await WebUserModel.find({}).sort({ createdAt: -1 });
+            let users = webDocs.map(toSafeWebUser);
+            if (AppUserModel) {
+                const appDocs = await AppUserModel.find({}).sort({ createdAt: -1 });
+                users = users.concat(appDocs.map(toSafeAppUser));
+            }
+            users.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
             return res.json({ success: true, users, count: users.length });
         } catch (e) {
             console.error('[web-auth] list error:', e.message);
             return res.status(500).json({ success: false, error: 'Could not list web users.' });
         }
+    }
+
+    // Resolve which model an admin update/delete targets. Explicit
+    // source ('web'|'app') wins; missing source (old cached panel) tries
+    // WebUser first, then User. Returns { model, isApp } or null when an
+    // explicit-but-invalid source was sent.
+    function resolveAdminTarget(source) {
+        if (source === 'web') return { model: WebUserModel, isApp: false };
+        if (source === 'app') return AppUserModel ? { model: AppUserModel, isApp: true } : null;
+        if (source === undefined || source === null || source === '') return { model: null, isApp: false };
+        return null;
     }
 
     async function updateWebUser(req, res) {
@@ -174,15 +228,40 @@ function createWebAuthHandlers(deps = {}) {
             if (typeof disabled !== 'boolean') {
                 return res.status(400).json({ success: false, error: 'Field "disabled" (true/false) is required.', errorCode: 'INVALID_BODY' });
             }
-            const doc = await WebUserModel.findByIdAndUpdate(
-                id,
-                { status: disabled ? 'disabled' : 'active' },
-                { new: true }
-            );
+            const target = resolveAdminTarget(req.body && req.body.source);
+            if (!target) {
+                return res.status(400).json({ success: false, error: 'Field "source" must be "web" or "app".', errorCode: 'INVALID_BODY' });
+            }
+            // App rows: disable = status 'banned' (the User enum); web
+            // rows keep 'disabled'. No source sent (old panel): web first,
+            // then app — the row's own model is the one that matches.
+            let doc = null;
+            let isApp = target.isApp;
+            if (target.model) {
+                doc = await target.model.findByIdAndUpdate(
+                    id,
+                    { status: isApp ? (disabled ? 'banned' : 'active') : (disabled ? 'disabled' : 'active') },
+                    { new: true }
+                );
+            } else {
+                doc = await WebUserModel.findByIdAndUpdate(
+                    id,
+                    { status: disabled ? 'disabled' : 'active' },
+                    { new: true }
+                );
+                if (!doc && AppUserModel) {
+                    doc = await AppUserModel.findByIdAndUpdate(
+                        id,
+                        { status: disabled ? 'banned' : 'active' },
+                        { new: true }
+                    );
+                    isApp = !!doc;
+                }
+            }
             if (!doc) {
                 return res.status(404).json({ success: false, error: 'Web user not found.', errorCode: 'NOT_FOUND' });
             }
-            return res.json({ success: true, user: toSafeWebUser(doc) });
+            return res.json({ success: true, user: isApp ? toSafeAppUser(doc) : toSafeWebUser(doc) });
         } catch (e) {
             console.error('[web-auth] update error:', e.message);
             return res.status(500).json({ success: false, error: 'Could not update web user.' });
@@ -196,11 +275,25 @@ function createWebAuthHandlers(deps = {}) {
             if (!mongoose.Types.ObjectId.isValid(id)) {
                 return res.status(400).json({ success: false, error: 'Invalid user id.', errorCode: 'INVALID_ID' });
             }
-            const doc = await WebUserModel.findByIdAndDelete(id);
+            const target = resolveAdminTarget(req.query && req.query.source);
+            if (!target) {
+                return res.status(400).json({ success: false, error: 'Query "source" must be "web" or "app".', errorCode: 'INVALID_BODY' });
+            }
+            let doc = null;
+            let isApp = target.isApp;
+            if (target.model) {
+                doc = await target.model.findByIdAndDelete(id);
+            } else {
+                doc = await WebUserModel.findByIdAndDelete(id);
+                if (!doc && AppUserModel) {
+                    doc = await AppUserModel.findByIdAndDelete(id);
+                    isApp = !!doc;
+                }
+            }
             if (!doc) {
                 return res.status(404).json({ success: false, error: 'Web user not found.', errorCode: 'NOT_FOUND' });
             }
-            console.log(`[web-auth] deleted web user email=${doc.email}`);
+            console.log(`[web-auth] deleted ${isApp ? 'app' : 'web'} user ${isApp ? `username=${doc.username}` : `email=${doc.email}`}`);
             return res.json({ success: true, message: 'Web user deleted.' });
         } catch (e) {
             console.error('[web-auth] delete error:', e.message);
@@ -219,6 +312,7 @@ module.exports = {
     verifyWebToken,
     getWebJwtSecret,
     toSafeWebUser,
+    toSafeAppUser,
     WEB_TOKEN_TTL,
     GENERIC_LOGIN_ERROR
 };

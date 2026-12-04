@@ -16,6 +16,11 @@ const UserSchema = new mongoose.Schema({
     // password-created account that merely claims the same email
     // (pre-hijack) — googleLogin answers 409 for those instead.
     googleLinked: { type: Boolean, default: false },
+    // ADMIN WEB-USERS FIX (2026-12-04): which client created the account
+    // ('web' | 'android' | 'ios'), from the x-kamaal-client header at
+    // register time. '' = unknown (all pre-existing rows + clients that
+    // don't send the header). Display/filter marker only — never auth.
+    registeredVia: { type: String, default: '' },
     token: { type: String, default: '' },
     deviceId: { type: String, default: '', index: true },
     credits: { type: Number, default: 2 },

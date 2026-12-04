@@ -941,7 +941,7 @@
         <header class="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-gray-800/80 gap-4">
             <div>
                 <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">PATCHER SITE — WEB USERS</h1>
-                <p class="text-xs text-gray-400 font-medium">Site par register/login karne wale web users. App users se alag hain.</p>
+                <p class="text-xs text-gray-400 font-medium">Dono collections ke users: patcher-site web users (WEB tag) aur app/PWA users (APP tag — PWA bhi app wali collection mein register hota hai).</p>
             </div>
             <div class="flex items-center space-x-2">
                 <button onclick="loadWebUsers()" class="glass-card hover:bg-gray-800 px-3 py-2 rounded-xl text-xs text-gray-300 font-bold transition"><i class="fa-solid fa-rotate mr-1"></i> Refresh</button>
@@ -950,7 +950,7 @@
             </div>
         </header>
         <div class="mt-4 flex flex-col sm:flex-row gap-3">
-            <input type="text" id="webUserSearchInput" oninput="renderWebUsers()" placeholder="Search by email..." class="flex-1 bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none">
+            <input type="text" id="webUserSearchInput" oninput="renderWebUsers()" placeholder="Search by email or username..." class="flex-1 bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none">
             <span id="webUsersCount" class="text-xs text-gray-400 self-center">—</span>
         </div>
         <p id="webUsersMsg" class="text-xs text-gray-500 mt-3 hidden"></p>
@@ -1107,35 +1107,39 @@
 
         function renderWebUsers() {
             const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
-            const rows = allWebUsersData.filter(u => !q || (u.email || '').toLowerCase().includes(q));
-            document.getElementById('webUsersCount').innerText = rows.length + ' of ' + allWebUsersData.length + ' web users';
+            const rows = allWebUsersData.filter(u => !q || (u.email || '').toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q));
+            document.getElementById('webUsersCount').innerText = rows.length + ' of ' + allWebUsersData.length + ' users';
             const body = document.getElementById('webUsersTableBody');
             if (!rows.length) {
-                body.innerHTML = '<tr><td colspan="5" class="px-4 py-8 text-center text-gray-500">No web users found.</td></tr>';
+                body.innerHTML = '<tr><td colspan="5" class="px-4 py-8 text-center text-gray-500">No users found.</td></tr>';
                 return;
             }
             body.innerHTML = rows.map(u => {
                 const disabled = u.status === 'disabled';
                 const created = u.createdAt ? new Date(u.createdAt).toLocaleString() : '—';
                 const lastLogin = u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—';
+                const source = u.source === 'app' ? 'app' : 'web';
+                const identity = u.email || (u.username ? '@' + u.username : '—');
+                const sub = u.email && u.username ? '<div class="text-[10px] text-gray-500">@' + escapeHtml(u.username) + '</div>' : '';
+                const tag = '<span class="px-1.5 py-0.5 rounded text-[9px] font-black ' + (source === 'app' ? 'bg-sky-500/20 text-sky-300' : 'bg-violet-500/20 text-violet-300') + '">' + source.toUpperCase() + '</span>';
                 return '<tr>' +
-                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(u.email) + '</td>' +
+                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + '</td>' +
                     '<td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (disabled ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300') + '">' + (disabled ? 'DISABLED' : 'ACTIVE') + '</span></td>' +
                     '<td class="px-4 py-3 text-gray-400">' + escapeHtml(created) + '</td>' +
                     '<td class="px-4 py-3 text-gray-400">' + escapeHtml(lastLogin) + '</td>' +
                     '<td class="px-4 py-3 text-right whitespace-nowrap">' +
-                        '<button onclick="setWebUserDisabled(\'' + u.id + '\', ' + (!disabled) + ')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
-                        '<button onclick="deleteWebUser(\'' + u.id + '\')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
+                        '<button onclick="setWebUserDisabled(\'' + u.id + '\', ' + (!disabled) + ', \'' + source + '\')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
+                        '<button onclick="deleteWebUser(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
                     '</td></tr>';
             }).join('');
         }
 
-        async function setWebUserDisabled(id, disabled) {
+        async function setWebUserDisabled(id, disabled, source) {
             try {
                 const res = await fetch('/api/web/admin/users/' + encodeURIComponent(id), {
                     method: 'PATCH',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify({ disabled })
+                    body: JSON.stringify({ disabled, source })
                 });
                 const data = await res.json();
                 if (data.success) loadWebUsers();
@@ -1145,10 +1149,10 @@
             }
         }
 
-        async function deleteWebUser(id) {
-            if (!confirm('Delete this web user? They will no longer be able to log in to the patcher site.')) return;
+        async function deleteWebUser(id, source) {
+            if (!confirm('Delete this user? They will no longer be able to log in.')) return;
             try {
-                const res = await fetch('/api/web/admin/users/' + encodeURIComponent(id), {
+                const res = await fetch('/api/web/admin/users/' + encodeURIComponent(id) + '?source=' + encodeURIComponent(source || 'web'), {
                     method: 'DELETE',
                     headers: getAuthHeaders()
                 });
