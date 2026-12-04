@@ -1861,7 +1861,7 @@
                                 View Screenshot
                             </button>
                             <div id="shot-${p._id}" class="hidden mt-2"></div>
-                        ` : (p.screenshotUrl ? `<p class="text-xs mt-2"><a href="${escapeHtml(p.screenshotUrl)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : '')}
+                        ` : (p.screenshotState === 'expired' ? `<p class="text-xs mt-2 text-gray-500">Screenshot expired (auto-deleted after 2 days)</p>` : (p.screenshotUrl ? `<p class="text-xs mt-2"><a href="${escapeHtml(p.screenshotUrl)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : ''))}
 
                         ${p.status === 'pending' ? `
                             <div class="flex space-x-2 mt-4">

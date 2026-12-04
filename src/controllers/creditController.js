@@ -6,6 +6,9 @@ const SupportMessage = require('../models/SupportMessage');
 const Transaction = require('../models/Transaction');
 const { modifyCredits } = require('../services/ledgerService');
 const { connectToDatabase, isDbConnected } = require('../config/db');
+// SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
+// permanently 2 days after submission (record stays, image purged).
+const { purgeExpiredScreenshotsSafe } = require('../services/paymentScreenshotRetention');
 
 // Get Credits (JWT-authenticated; username from verified token only)
 async function getCredits(req, res) {
@@ -808,6 +811,10 @@ async function submitPaymentProof(req, res) {
     if (!isDbConnected()) {
         return res.status(503).json({ success: false, error: 'Database offline.' });
     }
+    // SCREENSHOT RETENTION (2026-12-04): lazy purge on the submit path
+    // too — every new submission sweeps screenshots older than 2 days
+    // (best-effort; never blocks the submission).
+    await purgeExpiredScreenshotsSafe();
     // v91 (BugHunter backend F22): screenshotUrl was uncapped.
     const cleanScreenshot = String(screenshotUrl || '').slice(0, 2048);
 

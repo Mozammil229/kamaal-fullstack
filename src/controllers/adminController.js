@@ -12,6 +12,14 @@ const AppConfig = require('../models/AppConfig');
 const { revokeToken } = require('../middleware/auth');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const { ADMIN_COOKIE, CSRF_COOKIE, setCookie, clearCookie, parseCookies } = require('../utils/pwaCookies');
+// SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
+// permanently 2 days after submission (record stays, image purged).
+const {
+    purgeExpiredScreenshots,
+    purgeExpiredScreenshotsSafe,
+    purgeScreenshotIfExpired,
+    screenshotState
+} = require('../services/paymentScreenshotRetention');
 
 // Admin Login
 // 4A (M-P2-19): getUsers response allowlist (exported for the regression test).
@@ -504,6 +512,11 @@ async function reviewPayment(req, res) {
 async function listPayments(req, res) {
     await connectToDatabase();
     try {
+        // SCREENSHOT RETENTION (2026-12-04): lazy purge — sweep any
+        // screenshot older than 2 days before listing, so an expired
+        // image is physically gone (and marked) even if the daily
+        // cron has not run. Best-effort: never fails the list.
+        await purgeExpiredScreenshotsSafe();
         // PAYMENT SCREENSHOT (2026-12-04): the list NEVER carries image
         // bytes (100 proofs x ~1 MB would explode the payload and spread
         // financial PII). Each row gets hasScreenshot + the submitter's
@@ -527,7 +540,14 @@ async function listPayments(req, res) {
         const rows = proofs.map((p) => ({
             ...p,
             userName: nameByUsername.get(p.username) || '',
-            hasScreenshot: shotIds.has(String(p._id))
+            hasScreenshot: shotIds.has(String(p._id)),
+            // SCREENSHOT RETENTION (2026-12-04): honest per-row state —
+            // 'available' | 'expired' (auto-deleted after 2 days) |
+            // 'none'. screenshotData was excluded by the select above,
+            // so derive from the id set + purge markers on the row.
+            screenshotState: shotIds.has(String(p._id))
+                ? 'available'
+                : ((p.screenshotDeletedAt || p.screenshotDeleteReason) ? 'expired' : 'none')
         }));
         return res.json({ success: true, proofs: rows });
     } catch (e) {
@@ -538,6 +558,10 @@ async function listPayments(req, res) {
 // GET /api/admin/payments/:id/screenshot — one proof's screenshot image
 // (base64 data URL). Admin-only via requireAdminAuth on the router.
 // Contents are never logged.
+// SCREENSHOT RETENTION (2026-12-04): screenshots auto-delete permanently
+// 2 days after submission. An expired image is purged on the spot and
+// answered 410 Gone with an honest 'expired' message — the bytes are
+// NEVER served past the retention window.
 async function getPaymentScreenshot(req, res) {
     await connectToDatabase();
     try {
@@ -545,11 +569,44 @@ async function getPaymentScreenshot(req, res) {
         if (!/^[a-f0-9]{24}$/i.test(id)) {
             return res.status(400).json({ success: false, error: 'Invalid payment id.' });
         }
-        const proof = await PaymentProof.findById(id).select('screenshotData').lean();
-        if (!proof || !proof.screenshotData) {
+        const proof = await PaymentProof.findById(id)
+            .select('screenshotData createdAt screenshotDeletedAt screenshotDeleteReason')
+            .lean();
+        if (!proof) {
+            return res.status(404).json({ success: false, error: 'No screenshot for this proof.' });
+        }
+        const state = screenshotState(proof);
+        if (state === 'expired') {
+            // Physically remove the bytes now (covers the gap between
+            // sweeps), then answer honestly — never the image.
+            await purgeScreenshotIfExpired(proof);
+            return res.status(410).json({
+                success: false,
+                error: 'Screenshot expired — auto-deleted 2 days after submission.',
+                screenshotState: 'expired'
+            });
+        }
+        if (!proof.screenshotData) {
             return res.status(404).json({ success: false, error: 'No screenshot for this proof.' });
         }
         return res.json({ success: true, screenshotData: proof.screenshotData });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
+// GET /api/admin/payments/purge-screenshots — daily Vercel Cron sweep
+// (cron-secret auth ONLY, registered before the admin-auth wall in
+// adminRoutes; see middleware/cronAuth.js). Permanently deletes the
+// image bytes of every proof older than 2 days; records stay.
+async function purgePaymentScreenshots(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
+    }
+    try {
+        const purged = await purgeExpiredScreenshots();
+        return res.json({ success: true, purged });
     } catch (e) {
         return serverError(res, e);
     }
@@ -709,6 +766,7 @@ module.exports = {
     reviewPayment,
     listPayments,
     getPaymentScreenshot,
+    purgePaymentScreenshots,
     listKeys,
     createKeys,
     updateConfig,

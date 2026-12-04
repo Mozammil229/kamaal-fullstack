@@ -3,6 +3,7 @@ const router = express.Router();
 const adminController = require('../controllers/adminController');
 const crashReportController = require('../controllers/crashReportController');
 const { requireAdminAuth } = require('../middleware/auth');
+const { cronOnlyAuth } = require('../middleware/cronAuth');
 const { rateLimit } = require('../middleware/rateLimit');
 
 // v91 (BugHunter backend F27): the admin login was unthrottled — password
@@ -13,6 +14,15 @@ router.post('/login', adminLoginRateLimit, adminController.adminLogin);
 // 4D: admin logout is admin-authenticated (was unprotected before) and
 // clears the `kamaal_admin` cookie (see adminController.adminLogout).
 router.post('/logout', requireAdminAuth, adminController.adminLogout);
+
+// SCREENSHOT RETENTION (2026-12-04): daily Vercel Cron sweep that
+// permanently deletes payment-screenshot image bytes older than
+// 2 days (proof records stay). Cron-secret auth ONLY (never cookie
+// admin auth — this is a state-changing GET; see middleware/cronAuth.js
+// + donutRoutes 4E F-03). Registered BEFORE the admin-auth wall below
+// because Vercel Cron carries no admin JWT. Lazy purge on the
+// list/fetch/submit paths covers the gap if the cron never fires.
+router.get('/payments/purge-screenshots', cronOnlyAuth, adminController.purgePaymentScreenshots);
 
 // Protected Admin Endpoints
 router.use(requireAdminAuth);

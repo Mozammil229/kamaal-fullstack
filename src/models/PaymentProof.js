@@ -14,6 +14,14 @@ const PaymentProofSchema = new mongoose.Schema({
     // financial PII: admin-only reads, never logged, never returned by
     // list endpoints (see adminController.listPayments).
     screenshotData: { type: String, default: '' },
+    // SCREENSHOT RETENTION (2026-12-04, owner order): the image bytes are
+    // PERMANENTLY deleted 2 days (48h) after submission — only the image,
+    // the proof record itself stays forever. When purged, screenshotData
+    // is emptied and these two fields mark WHY (see
+    // services/paymentScreenshotRetention.js). Admin UI shows
+    // "screenshot expired (auto-deleted)" for such proofs.
+    screenshotDeletedAt: { type: Date, default: null },
+    screenshotDeleteReason: { type: String, default: '' },
     status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', index: true },
     adminNote: { type: String, default: '' },
     createdAt: { type: Date, default: Date.now }
