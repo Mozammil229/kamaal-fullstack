@@ -255,6 +255,24 @@ async function confirmPatch(req, res) {
             { new: true }
         );
         if (flipped) {
+            // D1 (2026-12-03): purpose guard — a live-call hold must
+            // never commit through the patch endpoint. Roll the flip
+            // back and answer 404 (same as an unknown token: the row's
+            // existence for another purpose is never revealed). Rows
+            // minted before the purpose field existed read as undefined
+            // and stay patch-confirmable, as before.
+            if (flipped.purpose === 'live_call') {
+                try {
+                    await PatchAuthorization.findOneAndUpdate(
+                        { token: authToken, username, used: true },
+                        { $set: { used: false } },
+                        { new: true }
+                    );
+                } catch (rollbackErr) {
+                    console.error('[confirm-patch] purpose-guard rollback failed:', rollbackErr.message);
+                }
+                return res.status(404).json({ success: false, confirmed: false, error: 'Patch authorization not found.' });
+            }
             // Commit: deduct 1 against the live hold. modifyCredits is
             // itself atomic (credits >= 1 filter) and writes the ledger
             // row, so the deduction is exactly-once per flipped token.
@@ -334,6 +352,14 @@ async function releasePatch(req, res) {
 
     try {
         const PatchAuthorization = require('../models/PatchAuthorization');
+        // D1 (2026-12-03): purpose guard — a live-call hold is released
+        // only through release-live-call. Read first (the delete below
+        // stays atomic on used:false, so a racing confirm still wins
+        // and the state read reports 409 exactly as before).
+        const existing = await PatchAuthorization.findOne({ token: authToken, username });
+        if (existing && existing.purpose === 'live_call') {
+            return res.status(404).json({ success: false, released: false, error: 'Patch authorization not found.' });
+        }
         // Atomic delete: only a live (unused + unexpired) row is released.
         // A concurrent confirm that flipped first wins instead — the
         // delete then misses and the state read below reports 409.
@@ -356,6 +382,217 @@ async function releasePatch(req, res) {
             return res.status(410).json({ success: false, released: false, error: 'Patch authorization expired — the hold already released.' });
         }
         return res.status(500).json({ success: false, released: false, error: 'Could not release patch authorization. Please try again.' });
+    } catch (e) {
+        return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, released: false });
+    }
+}
+
+// =====================================================================
+// D1 (Myra-Merge, 2026-12-03) — SERVER LIVE CALL CREDITS: 1 credit per
+// call, same HOLD MODEL as patches (authorize holds, confirm commits,
+// release frees; expiry frees automatically). A "call" is ONE
+// user-initiated Live session start on the device: the app authorizes
+// before connecting, confirms when the Gemini Live setup completes
+// (setupComplete), and releases when the session ends without ever
+// completing setup. Reconnects inside the same session never
+// re-authorize, so a call is charged at most once. BYOK (user's own
+// Gemini key, direct from the device) never touches these endpoints.
+//
+// The hold row is a PatchAuthorization with purpose='live_call'.
+// countLiveHolds spans BOTH purposes, so a credit held for a patch
+// cannot also be held for a call (and vice versa). Confirm/release
+// below are purpose-scoped: a patch token presented here reads as 404,
+// exactly like an unknown token. The patch functions above carry the
+// mirror guard. The patch flow itself is otherwise untouched.
+// =====================================================================
+
+// POST /api/live/authorize-call — HOLD 1 credit for one server Live
+// call. Deducts NOTHING. 402 when the AVAILABLE balance (credits minus
+// live holds of either purpose) is < 1.
+async function authorizeLiveCall(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ authorized: false, error: 'Database offline. Authorization requires authoritative database connection.' });
+    }
+    const target = req.user?.username;
+    if (!target) return res.status(401).json({ authorized: false, error: 'Authentication required.' });
+
+    try {
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        const crypto = require('crypto');
+        // Same optimistic-concurrency loop as authorizePatch (shared
+        // User.holdSeq), so patch and live authorizes serialize against
+        // each other and the last credit can only be held once.
+        for (let attempt = 0; attempt < HOLD_MAX_ATTEMPTS; attempt++) {
+            const user = await User.findOne({ username: target });
+            if (!user) return res.status(404).json({ authorized: false, error: 'User not found.' });
+            if (user.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
+
+            const held = await countLiveHolds(target);
+            const available = (Number(user.credits) || 0) - held;
+            if (available < 1) {
+                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+            }
+
+            const locked = await User.findOneAndUpdate(
+                { username: target, holdSeq: user.holdSeq || 0 },
+                { $inc: { holdSeq: 1 } },
+                { new: true }
+            );
+            if (!locked) continue; // lost the race — re-read and re-count
+
+            const authToken = crypto.randomBytes(24).toString('base64url');
+            try {
+                await PatchAuthorization.create({
+                    token: authToken,
+                    username: target,
+                    method: 'live_call',
+                    purpose: 'live_call',
+                    used: false,
+                    expiresAt: new Date(Date.now() + HOLD_TTL_MS)
+                });
+            } catch (authErr) {
+                console.error('[authorize-live-call] auth record failed, no credit moved:', authErr.message);
+                return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
+            }
+            return res.json({
+                success: true,
+                authorized: true,
+                purpose: 'live_call',
+                authToken,
+                credits: user.credits,
+                creditsRemaining: user.credits,
+                creditsHeld: held + 1,
+                creditsAvailable: available - 1,
+                isPro: user.isPro
+            });
+        }
+        return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
+    } catch (e) {
+        return serverError(res, e, 500, 'Something went wrong. Please try again.', { authorized: false });
+    }
+}
+
+// POST /api/live/confirm-call — COMMIT: the Live session connected
+// (setupComplete), so deduct exactly 1. Idempotent: the atomic
+// used:false->true flip is the single-winner lock; a repeat confirm
+// returns 200 alreadyConfirmed and deducts nothing. A patch-purpose
+// token presented here reads as 404 (purpose guard with flip rollback,
+// mirroring confirmPatch). If the deduct cannot happen the flip rolls
+// back and the call fails 402 — no credit is taken for an unconfirmed
+// call.
+async function confirmLiveCall(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, confirmed: false, error: 'Database offline. Confirmation requires authoritative database connection.' });
+    }
+    const username = req.user?.username;
+    if (!username) return res.status(401).json({ success: false, confirmed: false, error: 'Authentication required.' });
+
+    const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
+    if (!authToken) return res.status(400).json({ success: false, confirmed: false, error: 'authToken is required.' });
+
+    try {
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        const flipped = await PatchAuthorization.findOneAndUpdate(
+            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
+            { $set: { used: true } },
+            { new: true }
+        );
+        if (flipped) {
+            // Purpose guard: only a live-call hold commits here.
+            if (flipped.purpose !== 'live_call') {
+                try {
+                    await PatchAuthorization.findOneAndUpdate(
+                        { token: authToken, username, used: true },
+                        { $set: { used: false } },
+                        { new: true }
+                    );
+                } catch (rollbackErr) {
+                    console.error('[confirm-live-call] purpose-guard rollback failed:', rollbackErr.message);
+                }
+                return res.status(404).json({ success: false, confirmed: false, error: 'Live call authorization not found.' });
+            }
+            try {
+                const { user: updatedUser } = await modifyCredits({
+                    username,
+                    amount: -1,
+                    type: 'usage_deduct',
+                    description: 'Credit deducted for live_call (confirm-live-call commit)',
+                    adminUser: 'System'
+                });
+                return res.json({ success: true, confirmed: true, purpose: 'live_call', credits: updatedUser.credits, creditsRemaining: updatedUser.credits, creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username)) });
+            } catch (deductErr) {
+                try {
+                    await PatchAuthorization.findOneAndUpdate(
+                        { token: authToken, username, used: true },
+                        { $set: { used: false } },
+                        { new: true }
+                    );
+                } catch (rollbackErr) {
+                    console.error('[confirm-live-call] deduct failed AND flip rollback failed:', rollbackErr.message);
+                }
+                if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
+                    return res.status(402).json({ success: false, confirmed: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                }
+                throw deductErr;
+            }
+        }
+        const row = await PatchAuthorization.findOne({ token: authToken, username });
+        if (!row || row.purpose !== 'live_call') return res.status(404).json({ success: false, confirmed: false, error: 'Live call authorization not found.' });
+        if (row.used) return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
+        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
+            return res.status(410).json({ success: false, confirmed: false, error: 'Live call authorization expired.' });
+        }
+        return res.status(500).json({ success: false, confirmed: false, error: 'Could not confirm live call authorization. Please try again.' });
+    } catch (e) {
+        return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, confirmed: false });
+    }
+}
+
+// POST /api/live/release-call — free the hold for a call that never
+// completed setup (connect failure / user cancel before setupComplete).
+// No credit moves. Repeat release is 404; an already-confirmed token
+// is 409 (the credit was deducted and cannot be released). A
+// patch-purpose token reads as 404.
+async function releaseLiveCall(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, released: false, error: 'Database offline. Release requires authoritative database connection.' });
+    }
+    const username = req.user?.username;
+    if (!username) return res.status(401).json({ success: false, released: false, error: 'Authentication required.' });
+
+    const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
+    if (!authToken) return res.status(400).json({ success: false, released: false, error: 'authToken is required.' });
+
+    try {
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        // Purpose guard (read first; the delete stays atomic below).
+        const existing = await PatchAuthorization.findOne({ token: authToken, username });
+        if (existing && existing.purpose !== 'live_call') {
+            return res.status(404).json({ success: false, released: false, error: 'Live call authorization not found.' });
+        }
+        const released = await PatchAuthorization.findOneAndDelete(
+            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } }
+        );
+        if (released) {
+            const user = await User.findOne({ username });
+            return res.json({
+                success: true,
+                released: true,
+                purpose: 'live_call',
+                credits: user ? user.credits : undefined,
+                creditsHeld: await countLiveHolds(username)
+            });
+        }
+        const row = await PatchAuthorization.findOne({ token: authToken, username });
+        if (!row || row.purpose !== 'live_call') return res.status(404).json({ success: false, released: false, error: 'Live call authorization not found.' });
+        if (row.used) return res.status(409).json({ success: false, released: false, error: 'Live call already confirmed — the credit was deducted and cannot be released.' });
+        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
+            return res.status(410).json({ success: false, released: false, error: 'Live call authorization expired — the hold already released.' });
+        }
+        return res.status(500).json({ success: false, released: false, error: 'Could not release live call authorization. Please try again.' });
     } catch (e) {
         return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, released: false });
     }
@@ -559,6 +796,10 @@ module.exports = {
     authorizePatch,
     confirmPatch,
     releasePatch,
+    // D1 (2026-12-03): server Live call credits (1 per call, hold model).
+    authorizeLiveCall,
+    confirmLiveCall,
+    releaseLiveCall,
     redeemKey,
     submitPaymentProof,
     // FG-9 (R-FG9-05): exported for tests — the pure TID rule.

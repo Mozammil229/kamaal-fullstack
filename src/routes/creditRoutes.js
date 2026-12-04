@@ -38,6 +38,16 @@ router.post('/authorize-patch', authenticateUser, authorizeRateLimit, creditCont
 // unused authorization, freeing its hold. No credit moves either way.
 router.post('/confirm-patch', authenticateUser, confirmRateLimit, creditController.confirmPatch);
 router.post('/release-patch', authenticateUser, releaseRateLimit, creditController.releasePatch);
+// D1 (2026-12-03): server Live call credits — 1 credit per call, same
+// hold model as patches (authorize holds, confirm commits at
+// setupComplete, release frees). Same 10/min/user buckets as their
+// patch counterparts. BYOK direct calls never reach these routes.
+const liveAuthorizeRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many live call authorizations. Try again in a minute.' });
+const liveConfirmRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many live call confirmations. Try again in a minute.' });
+const liveReleaseRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many live call releases. Try again in a minute.' });
+router.post('/live/authorize-call', authenticateUser, liveAuthorizeRateLimit, creditController.authorizeLiveCall);
+router.post('/live/confirm-call', authenticateUser, liveConfirmRateLimit, creditController.confirmLiveCall);
+router.post('/live/release-call', authenticateUser, liveReleaseRateLimit, creditController.releaseLiveCall);
 router.post('/redeem', authenticateUser, redeemRateLimit, creditController.redeemKey);
 router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditController.submitPaymentProof);
 

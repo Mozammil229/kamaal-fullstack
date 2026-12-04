@@ -15,6 +15,15 @@ const patchAuthorizationSchema = new mongoose.Schema({
     token: { type: String, required: true, unique: true, index: true },
     username: { type: String, required: true, index: true },
     method: { type: String, default: '' },
+    // D1 (Myra-Merge, 2026-12-03): what the hold is FOR — 'patch' (video
+    // patch, the original flow) or 'live_call' (server Live voice call,
+    // 1 credit per call). Rows minted before this field existed have no
+    // purpose; every reader treats a missing purpose as 'patch'. The
+    // hold COUNT (countLiveHolds) deliberately spans both purposes: one
+    // credit can never be held twice, whatever it is held for. Confirm /
+    // release are purpose-scoped so a live-call token can never be
+    // committed through the patch endpoints (or vice versa).
+    purpose: { type: String, default: 'patch', index: true },
     used: { type: Boolean, default: false, index: true },
     createdAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true, index: true }

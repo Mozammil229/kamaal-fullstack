@@ -240,8 +240,8 @@ const LIVE_TOOLS = [
             },
             {
                 name: 'app_settings',
-                description: 'Change an app setting and verify it stuck: set_theme (system/light/dark), set_accent (violet/galaxy/rose/aurora/solar/ocean), set_voice_model (auto/smollm2/qwen3_06b/online/custom), get_settings (read the current theme, accent and voice model). Success is reported only when the stored value reads back the same.',
-                parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'set_theme, set_accent, set_voice_model or get_settings' }, value: { type: 'STRING', description: 'New value for the setting' } }, required: ['action'] }
+                description: 'Change an app setting and verify it stuck: set_theme (system/light/dark), set_voice_model (auto/smollm2/qwen3_06b/online/custom), get_settings (read the current theme, accent and voice model). The accent is LOCKED to single cyan (D4, 2026-11-11) — there is no set_accent action. Success is reported only when the stored value reads back the same.',
+                parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'set_theme, set_voice_model or get_settings' }, value: { type: 'STRING', description: 'New value for the setting' } }, required: ['action'] }
             },
             {
                 name: 'draft_control',
@@ -309,6 +309,57 @@ const LIVE_TOOLS = [
                 name: 'call_history',
                 description: 'List recent calls: number, contact name when known, type, date, duration. READ-ONLY.',
                 parameters: { type: 'OBJECT', properties: { count: { type: 'NUMBER', description: 'How many, 1-20, default 10' } } }
+            },
+            // Myra-Merge Phase 5 (2026-12-02) — mood/voice/routine/navigation
+            // gap-fill. Mirrors the app's VoxLiveTools declarations exactly
+            // (same names, descriptions, params, required); the app adds
+            // them to DECLARED_TOOL_NAMES in the same step (44 == 44). Until
+            // this file is deployed the live token still locks the old 40
+            // (deploy = owner's word).
+            {
+                name: 'set_mood',
+                description: 'Change the conversation mood (Live mode) right away and for the next call: zen (calm, slow, peaceful), hype (full energy, excited), assistant (sharp, focused, task-first), human (natural friend — default), normal, roast, comedy, battle (high-IQ game), uncle (respectful nightly companion). Use when the user says \'mood badlo\', \'zen ho jao\', \'hype mode\', \'assistant mode\', or names a mood. The switch applies to this call immediately and stays for the next call.',
+                parameters: { type: 'OBJECT', properties: { mood: { type: 'STRING', description: 'zen, hype, assistant, human, normal, roast, comedy, battle or uncle' } }, required: ['mood'] }
+            },
+            {
+                name: 'set_voice',
+                description: 'Change the Live call voice (the Gemini voice you speak with): Puck, Aoede, Kore, Fenrir or Charon. Use when the user says \'awaz badlo\' or names a voice. The voice is locked into the current call\'s token, so the new voice starts from the NEXT call — tell the user honestly, never claim this call\'s voice changed.',
+                parameters: { type: 'OBJECT', properties: { voice: { type: 'STRING', description: 'Puck, Aoede, Kore, Fenrir or Charon' } }, required: ['voice'] }
+            },
+            {
+                name: 'routine_control',
+                description: 'List or run the user\'s saved routines (Automation Studio flows): list (names, on/off, last result), run (start one by its exact name). Use when the user says \'routine chalao\', \'mera routine chalao\', or asks which routines exist. A name matching several routines is AMBIGUOUS — ask the user, never guess. A routine that is OFF is reported, not run.',
+                parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'list or run' }, name: { type: 'STRING', description: 'Routine name (exact, from list), for run' } }, required: ['action'] }
+            },
+            {
+                name: 'navigate_to',
+                description: 'Start turn-by-turn navigation to a place in Google Maps. Use when the user says \'mujhe X le chalo\', \'X ka rasta dikhao\', \'navigate to X\', or asks directions to a place. Opens Maps with navigation started.',
+                parameters: { type: 'OBJECT', properties: { destination: { type: 'STRING', description: 'Place name or address, e.g. \'Faisalabad Clock Tower\', \'Lahore airport\'' } }, required: ['destination'] }
+            },
+            {
+                name: 'remember',
+                description: 'Save one fact about the user into long-term memory. Use ONLY when the user explicitly asks you to remember something (\'yaad rakho\', \'note kar lo\', \'remember that...\', \'ye yaad rakhna\'). NEVER save on your own — no guessing, no inventing facts. Save exactly what the user said, in their words. After saving, confirm back what you saved (\'yaad rakh liya: ...\'). The user can see and delete saved facts anytime from the memory screen.',
+                parameters: { type: 'OBJECT', properties: { fact: { type: 'STRING', description: 'The fact to save, in the user\'s own words, e.g. \'mera sheher Faisalabad hai\'' }, category: { type: 'STRING', description: 'personal, work, contact, device, preference, task or ephemeral (default personal)' } }, required: ['fact'] }
+            },
+            {
+                name: 'emergency_sos',
+                description: 'Emergency SOS: call the user\'s primary emergency contact and SMS all saved emergency contacts \'Mujhe madad chahiye\'. Use ONLY when the user clearly asks for emergency help (\'SOS bhejo\', \'madad chahiye\', \'emergency hai\', \'ghar walon ko bulao\'). This ALWAYS needs the user\'s explicit confirmation first — the system will ask; never claim SOS was sent until the tool result says sos_sent. Only the user\'s own saved contacts are contacted — never emergency services (112/15). If no contact is saved, tell the user to set one from Profile > Emergency SOS card.',
+                parameters: { type: 'OBJECT', properties: { note: { type: 'STRING', description: 'Optional short note from the user about the emergency, e.g. \'tabiyat kharab hai\'' } } }
+            },
+            {
+                name: 'get_weather',
+                description: 'Get the current weather for a city (temperature, condition, humidity, wind, today\'s high/low and rain chances) from Open-Meteo. Use when the user asks \'mausam kaisa hai\', \'barish hogi?\', \'weather batao\'. If the user does not name a city, ASK which city — never guess. Read the tool result as-is; never invent weather.',
+                parameters: { type: 'OBJECT', properties: { city: { type: 'STRING', description: 'City name, e.g. \'Faisalabad\', \'Lahore\', \'Karachi\'' } }, required: ['city'] }
+            },
+            {
+                name: 'screen_vision_inspect',
+                description: 'Look at the phone screen as a PICTURE and answer a question about what is visible (photos, images, charts, colours — things read_screen\'s text list cannot describe). Use when the user says \'screen dekho\', \'ye tasveer kya hai\', \'screen par kya dikh raha hai\', or asks about something visual on screen. For buttons/text navigation, read_screen is still the right tool.',
+                parameters: { type: 'OBJECT', properties: { question: { type: 'STRING', description: 'What the user wants to know about the screen, e.g. \'is photo mein kya hai?\'' } } }
+            },
+            {
+                name: 'look_through_camera',
+                description: 'Take ONE photo with the phone\'s back camera and look at it to answer the user\'s question. Use ONLY when the user explicitly asks you to look through the camera (\'camera se dekho\', \'ye kya hai camera se dekho\', \'saamne kya hai\'). This needs the user\'s explicit confirmation first — the system will ask. Never take a photo without the user asking. One photo only, never continuous.',
+                parameters: { type: 'OBJECT', properties: { question: { type: 'STRING', description: 'What the user wants to know, e.g. \'ye plant kaun sa hai?\'' } } }
             }
         ]
     }
