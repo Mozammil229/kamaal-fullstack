@@ -737,12 +737,36 @@ const PUBLIC_PACKAGES = [
 ].map((p) => ({ ...p, credits: PLAN_PACKAGES[p.id].credits, price: PLAN_PACKAGES[p.id].price }));
 const PAYMENT_METHODS = ['jazzcash', 'easypaisa', 'nayapay', 'bank'];
 
+// PAYMENT SCREENSHOT (2026-12-04): the buy sheet may attach a compressed
+// payment screenshot as a base64 data URL. Cap ~1.5M chars (~1.1 MB
+// binary; the client resizes to <=1280px JPEG first). Empty = no
+// screenshot (manual TID-only proof stays valid). The image contents
+// are NEVER logged anywhere.
+const SCREENSHOT_MAX_CHARS = 1500000;
+const SCREENSHOT_DATA_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function validateScreenshotData(value) {
+    if (value === undefined || value === null || value === '') {
+        return { ok: true, value: '' };
+    }
+    if (typeof value !== 'string') {
+        return { ok: false, error: 'Screenshot must be an image.' };
+    }
+    if (value.length > SCREENSHOT_MAX_CHARS) {
+        return { ok: false, error: 'Screenshot is too large. Please use a smaller image.' };
+    }
+    if (!SCREENSHOT_DATA_RE.test(value)) {
+        return { ok: false, error: 'Screenshot must be a JPEG, PNG or WebP image.' };
+    }
+    return { ok: true, value };
+}
+
 // GET /api/plans — server truth for the buy sheet (packages + methods).
 function getPlans(req, res) {
     return res.json({ success: true, packages: PUBLIC_PACKAGES, paymentMethods: PAYMENT_METHODS });
 }
 async function submitPaymentProof(req, res) {
-    const { method, transactionId, amount, requestedPlan, screenshotUrl } = req.body;
+    const { method, transactionId, amount, requestedPlan, screenshotUrl, screenshotData } = req.body;
     // SECURITY FIX: username from verified JWT only.
     const target = req.user?.username;
     if (!target) return res.status(401).json({ success: false, error: 'Authentication required.' });
@@ -773,6 +797,12 @@ async function submitPaymentProof(req, res) {
             error: `Amount must be Rs ${pkg.price} for the ${plan} package.`
         });
     }
+    // Screenshot (optional): validated BEFORE DB work like the checks
+    // above. Contents are never logged.
+    const screenshot = validateScreenshotData(screenshotData);
+    if (!screenshot.ok) {
+        return res.status(400).json({ success: false, error: screenshot.error });
+    }
     await connectToDatabase();
     // v91 (BugHunter backend F22): the 503 guard its siblings have.
     if (!isDbConnected()) {
@@ -802,6 +832,7 @@ async function submitPaymentProof(req, res) {
                 requestedPlan: plan,
                 requestedCredits: PLAN_CREDITS[plan] || PLAN_CREDITS.PRO,
                 screenshotUrl: cleanScreenshot,
+                screenshotData: screenshot.value,
                 status: 'pending'
             });
         } catch (createErr) {
@@ -849,5 +880,8 @@ module.exports = {
     getPlans,
     PLAN_PACKAGES,
     PLAN_CREDITS,
-    PAYMENT_METHODS
+    PAYMENT_METHODS,
+    // PAYMENT SCREENSHOT (2026-12-04): pure validator, exported for tests.
+    validateScreenshotData,
+    SCREENSHOT_MAX_CHARS
 };

@@ -504,8 +504,52 @@ async function reviewPayment(req, res) {
 async function listPayments(req, res) {
     await connectToDatabase();
     try {
-        const proofs = await PaymentProof.find().sort({ createdAt: -1 }).limit(100);
-        return res.json({ success: true, proofs });
+        // PAYMENT SCREENSHOT (2026-12-04): the list NEVER carries image
+        // bytes (100 proofs x ~1 MB would explode the payload and spread
+        // financial PII). Each row gets hasScreenshot + the submitter's
+        // display name; the image itself is fetched one-by-one from
+        // GET /api/admin/payments/:id/screenshot (admin-only).
+        const proofs = await PaymentProof.find()
+            .select('-screenshotData')
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+        const withShot = await PaymentProof.find(
+            { screenshotData: { $nin: ['', null] } },
+            { _id: 1 }
+        ).lean();
+        const shotIds = new Set(withShot.map((p) => String(p._id)));
+        const usernames = [...new Set(proofs.map((p) => p.username).filter(Boolean))];
+        const users = usernames.length
+            ? await User.find({ username: { $in: usernames } }, { username: 1, name: 1 }).lean()
+            : [];
+        const nameByUsername = new Map(users.map((u) => [u.username, u.name || '']));
+        const rows = proofs.map((p) => ({
+            ...p,
+            userName: nameByUsername.get(p.username) || '',
+            hasScreenshot: shotIds.has(String(p._id))
+        }));
+        return res.json({ success: true, proofs: rows });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
+// GET /api/admin/payments/:id/screenshot — one proof's screenshot image
+// (base64 data URL). Admin-only via requireAdminAuth on the router.
+// Contents are never logged.
+async function getPaymentScreenshot(req, res) {
+    await connectToDatabase();
+    try {
+        const id = String(req.params.id || '');
+        if (!/^[a-f0-9]{24}$/i.test(id)) {
+            return res.status(400).json({ success: false, error: 'Invalid payment id.' });
+        }
+        const proof = await PaymentProof.findById(id).select('screenshotData').lean();
+        if (!proof || !proof.screenshotData) {
+            return res.status(404).json({ success: false, error: 'No screenshot for this proof.' });
+        }
+        return res.json({ success: true, screenshotData: proof.screenshotData });
     } catch (e) {
         return serverError(res, e);
     }
@@ -664,6 +708,7 @@ module.exports = {
     sendDirectMessage,
     reviewPayment,
     listPayments,
+    getPaymentScreenshot,
     listKeys,
     createKeys,
     updateConfig,

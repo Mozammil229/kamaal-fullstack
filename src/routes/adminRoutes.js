@@ -23,6 +23,7 @@ router.get('/transactions', adminController.getTransactions);
 router.post('/chat/broadcast', adminController.broadcast);
 router.post('/chat/send-direct', adminController.sendDirectMessage);
 router.get('/payments/list', adminController.listPayments);
+router.get('/payments/:id/screenshot', adminController.getPaymentScreenshot);
 router.post('/payments/review', adminController.reviewPayment);
 router.get('/keys/list', adminController.listKeys);
 router.post('/keys/create', adminController.createKeys);
