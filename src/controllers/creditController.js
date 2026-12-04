@@ -713,7 +713,34 @@ function isValidTransactionId(transactionId) {
 // BH-6 FIX: granted credits come from a SERVER-SIDE plan table — the old
 // `Number(amount) >= 1000 ? 9999999 : 500` let the client mint 9,999,999
 // credits by sending amount=1000.
-const PLAN_CREDITS = { PRO: 500, VIP: 5000, LIFETIME: 9999999 };
+// OWNER PACKAGES (2026-12-04): 10 credits = Rs 200, 100 credits = Rs 1000,
+// Unlimited lifetime = Rs 4000. Priced packages enforce amount === price
+// server-side. Legacy PRO/VIP keys (Android/admin vocabulary) stay
+// credits-only and unpriced so existing flows keep working. LIFETIME is
+// the unlimited tier: 9,999,999 credits + proPlan 'lifetime' on approval.
+const PLAN_PACKAGES = {
+    CREDITS_10: { credits: 10, price: 200 },
+    CREDITS_100: { credits: 100, price: 1000 },
+    LIFETIME: { credits: 9999999, price: 4000 },
+    PRO: { credits: 500, price: null },
+    VIP: { credits: 5000, price: null }
+};
+const PLAN_CREDITS = Object.fromEntries(
+    Object.entries(PLAN_PACKAGES).map(([id, pkg]) => [id, pkg.credits])
+);
+// Public package list for GET /api/plans — derived from the table above
+// so the display can never drift from what submit-proof enforces.
+const PUBLIC_PACKAGES = [
+    { id: 'CREDITS_10', label: '10 Credits' },
+    { id: 'CREDITS_100', label: '100 Credits' },
+    { id: 'LIFETIME', label: 'Unlimited Lifetime' }
+].map((p) => ({ ...p, credits: PLAN_PACKAGES[p.id].credits, price: PLAN_PACKAGES[p.id].price }));
+const PAYMENT_METHODS = ['jazzcash', 'easypaisa', 'nayapay', 'bank'];
+
+// GET /api/plans — server truth for the buy sheet (packages + methods).
+function getPlans(req, res) {
+    return res.json({ success: true, packages: PUBLIC_PACKAGES, paymentMethods: PAYMENT_METHODS });
+}
 async function submitPaymentProof(req, res) {
     const { method, transactionId, amount, requestedPlan, screenshotUrl } = req.body;
     // SECURITY FIX: username from verified JWT only.
@@ -726,16 +753,30 @@ async function submitPaymentProof(req, res) {
     if (!isValidTransactionId(transactionId)) {
         return res.status(400).json({ success: false, error: 'Transaction ID must be 11 or 12 digits.' });
     }
+    // v91 (BugHunter DB P1-14): method is an enum — 'JazzCash'/'card' used to
+    // 500 on Mongoose validation. Normalise + validate up front (400, not 500).
+    // (2026-12-04: 'nayapay' added — owner payment detail; validation moved
+    // before DB work with the price check so bad input fails fast.)
+    const cleanMethod = String(method || 'jazzcash').trim().toLowerCase();
+    if (!PAYMENT_METHODS.includes(cleanMethod)) {
+        return res.status(400).json({ success: false, error: 'Payment method must be jazzcash, easypaisa, nayapay or bank.' });
+    }
+    // OWNER PACKAGES (2026-12-04): a priced package only accepts its exact
+    // server price — the amount the user claims to have sent must match the
+    // package they picked. Legacy unpriced keys keep the old free-amount
+    // behaviour (admin verifies manually at approval).
+    const plan = String(requestedPlan || 'PRO').toUpperCase();
+    const pkg = PLAN_PACKAGES[plan];
+    if (pkg && pkg.price != null && Number(amount) !== pkg.price) {
+        return res.status(400).json({
+            success: false,
+            error: `Amount must be Rs ${pkg.price} for the ${plan} package.`
+        });
+    }
     await connectToDatabase();
     // v91 (BugHunter backend F22): the 503 guard its siblings have.
     if (!isDbConnected()) {
         return res.status(503).json({ success: false, error: 'Database offline.' });
-    }
-    // v91 (BugHunter DB P1-14): method is an enum — 'JazzCash'/'card' used to
-    // 500 on Mongoose validation. Normalise + validate up front (400, not 500).
-    const cleanMethod = String(method || 'jazzcash').trim().toLowerCase();
-    if (!['jazzcash', 'easypaisa', 'bank'].includes(cleanMethod)) {
-        return res.status(400).json({ success: false, error: 'Payment method must be jazzcash, easypaisa or bank.' });
     }
     // v91 (BugHunter backend F22): screenshotUrl was uncapped.
     const cleanScreenshot = String(screenshotUrl || '').slice(0, 2048);
@@ -751,7 +792,6 @@ async function submitPaymentProof(req, res) {
                 status: dup.status
             });
         }
-        const plan = String(requestedPlan || 'PRO').toUpperCase();
         let proof;
         try {
             proof = await PaymentProof.create({
@@ -803,5 +843,11 @@ module.exports = {
     redeemKey,
     submitPaymentProof,
     // FG-9 (R-FG9-05): exported for tests — the pure TID rule.
-    isValidTransactionId
+    isValidTransactionId,
+    // OWNER PACKAGES (2026-12-04): plan table + /api/plans handler,
+    // exported for tests.
+    getPlans,
+    PLAN_PACKAGES,
+    PLAN_CREDITS,
+    PAYMENT_METHODS
 };

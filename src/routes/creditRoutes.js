@@ -50,5 +50,10 @@ router.post('/live/confirm-call', authenticateUser, liveConfirmRateLimit, credit
 router.post('/live/release-call', authenticateUser, liveReleaseRateLimit, creditController.releaseLiveCall);
 router.post('/redeem', authenticateUser, redeemRateLimit, creditController.redeemKey);
 router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditController.submitPaymentProof);
+// OWNER PACKAGES (2026-12-04): server-truth package list for the buy sheet
+// (10 credits Rs 200 / 100 credits Rs 1000 / Unlimited lifetime Rs 4000).
+// JWT like every credit route; static table read, generous bucket.
+const plansRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
+router.get('/plans', authenticateUser, plansRateLimit, creditController.getPlans);
 
 module.exports = router;
