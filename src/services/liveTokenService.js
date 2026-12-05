@@ -38,6 +38,7 @@ const LIVE_VOICES = ['Puck', 'Aoede', 'Kore', 'Fenrir', 'Charon'];
 const TOKEN_TTL_MINUTES = 30;
 const NEW_SESSION_WINDOW_MINUTES = 1;
 const MINT_TIMEOUT_MS = 10000;
+const { IDENTITY_BLOCK } = require('./kamaalIdentity');
 
 // Behaviour block locked into EVERY Live session setup (server-side only).
 // v60 AUTO-SEND ON (user-approved 2026-10-25): in the LIVE path,
@@ -366,7 +367,9 @@ const LIVE_TOOLS = [
 ];
 
 function buildLiveSystemInstruction(systemPrompt, liveInstructions) {
-    const parts = [];
+    // Phase 0 (2026-12-05): locked Kamaal identity FIRST — the 8000-char
+    // slice below can never cut it, and admin text can never remove it.
+    const parts = [IDENTITY_BLOCK];
     const base = String(systemPrompt || '').trim();
     if (base) parts.push(base);
     const custom = String(liveInstructions || '').trim().slice(0, 4000);

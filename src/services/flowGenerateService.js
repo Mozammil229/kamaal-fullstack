@@ -106,6 +106,7 @@ function buildFlowSystemPrompt() {
         .join('\n');
     return [
         'You are the Kamaal Flow generator. You turn a user request in Roman Urdu or English into ONE automation flow.',
+        'Context: Kamaal Application ke developer aur creator Mozammil hain — agar flow ke naam ya clarify sawal mein identity ka zikr aaye to yahi fact use karo, kabhi kisi aur company se attribute mat karo.',
         'Reply with ONLY a JSON object. No markdown, no code fences, no extra text, no explanation outside the JSON.',
         '',
         'Output envelope — exactly one of these shapes:',
