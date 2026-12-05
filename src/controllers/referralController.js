@@ -21,12 +21,42 @@ const Referral = require('../models/Referral');
 const Transaction = require('../models/Transaction');
 
 // Fixed reward per spec: 5 to the referrer, 5 to the newcomer.
+// R1 (2026-12-05): superseded by the split admin-configurable rates below;
+// kept as the legacy fallback for /my creditsEarned on pre-R1 rows.
 const REFERRAL_REWARD_CREDITS = 5;
+
+// R1 (2026-12-05) — referral economy (admin-editable in AppConfig):
+// new user via referral gets referralNewUserBonus (default 2); the referrer
+// gets floor(referralReferrerReward * referralMultiplier) (default 4 x1).
+// Both grants land in the PROMOTIONAL (non-transferable) balance.
+// referralMaxPerDayPerReferrer caps rewarded referrals per referrer per
+// UTC day (fraud threshold, default 20). Rewards fire ONLY on verified
+// activation (a registered account applying a code) — never on link clicks.
+const REFERRAL_DEFAULTS = { newUserBonus: 2, referrerReward: 4, multiplier: 1, maxPerDay: 20 };
+
+async function getReferralConfig() {
+    const out = { ...REFERRAL_DEFAULTS };
+    try {
+        const { getActiveConfig } = require('./configController');
+        const conf = await getActiveConfig();
+        const nb = Number(conf?.referralNewUserBonus);
+        if (Number.isFinite(nb) && nb >= 0) out.newUserBonus = Math.floor(nb);
+        const rr = Number(conf?.referralReferrerReward);
+        if (Number.isFinite(rr) && rr >= 0) out.referrerReward = Math.floor(rr);
+        const mult = Number(conf?.referralMultiplier);
+        if (Number.isFinite(mult) && mult >= 0) out.multiplier = mult;
+        const cap = Number(conf?.referralMaxPerDayPerReferrer);
+        if (Number.isFinite(cap) && cap >= 0) out.maxPerDay = Math.floor(cap);
+    } catch (_) { /* fall through to defaults */ }
+    out.effectiveReferrerReward = Math.floor(out.referrerReward * out.multiplier);
+    return out;
+}
 
 // v91 (BugHunter DB P1-12): the reward used to be hardcoded here while
 // AppConfig.referralReward (default 10, admin-editable) was never read —
 // three sources disagreed. The config is now the source of truth (default
 // 5, matching the live-verified 5-5 reward); this constant is the fallback.
+// R1: retained for back-compat readers; new grants use getReferralConfig().
 async function getRewardCredits() {
     try {
         const { getActiveConfig } = require('./configController');
@@ -35,6 +65,14 @@ async function getRewardCredits() {
         if (Number.isFinite(r) && r >= 0) return Math.floor(r);
     } catch (_) { /* fall through to the default */ }
     return REFERRAL_REWARD_CREDITS;
+}
+
+// R1: public referral link (FE captures ?ref=CODE, persists it, applies at
+// register — attribution survives install/first launch; iOS Safari has no
+// install confirmation, so first-launch signup IS the verification).
+const REFERRAL_LINK_BASE = process.env.REFERRAL_LINK_BASE || 'https://kamaal-patcher-antigravity.vercel.app/';
+function referralLink(code) {
+    return `${REFERRAL_LINK_BASE.replace(/\/$/, '')}/?ref=${encodeURIComponent(code)}`;
 }
 
 /**
@@ -93,18 +131,34 @@ async function applyReferralFor({ code, user, kamalId }) {
     if (String(referrer._id) === String(user._id)) {
         return { ok: false, status: 400, error: 'Apna khud ka referral code use nahi kar sakte.' };
     }
-    const kid = String(kamalId || user.displayKamalId || '').trim();
-    if (!kid) {
-        return { ok: false, status: 400, error: 'Device identity missing hai — referral apply nahi ho saka.' };
-    }
-    // Fraud guard: one referral per Kamal ID, ever.
+    // R1 (2026-12-05): device identity when available (deviceHash/displayId
+    // from register — duplicate-account guard); otherwise the referred
+    // user's own id. Either way the unique index enforces ONE reward per
+    // referred user/device, ever. Web registers carry no device id, so the
+    // per-user key is what makes ?ref= links work there.
+    const kid = String(kamalId || user.displayKamalId || '').trim() || `user:${user._id}`;
+    // Fraud guard: one referral per Kamal ID / referred user, ever.
     const already = await Referral.findOne({ referredKamalId: kid });
     if (already) {
         return { ok: false, status: 409, error: 'Is device par referral pehle hi use ho chuka hai.' };
     }
 
+    // R1 fraud threshold: cap rewarded referrals per referrer per UTC day.
+    const cfg = await getReferralConfig();
+    if (cfg.maxPerDay > 0) {
+        const dayStart = new Date();
+        dayStart.setUTCHours(0, 0, 0, 0);
+        const todayCount = await Referral.countDocuments({
+            referrerUserId: referrer._id, status: 'applied', createdAt: { $gte: dayStart }
+        });
+        if (todayCount >= cfg.maxPerDay) {
+            return { ok: false, status: 429, error: 'Referral daily limit poori ho gayi hai. Kal dobara try karo.' };
+        }
+    }
+
     // Create the row FIRST: the unique index makes this atomic against races.
-    const reward = await getRewardCredits();
+    const referredReward = cfg.newUserBonus;
+    const referrerReward = cfg.effectiveReferrerReward;
     let row;
     try {
         row = await Referral.create({
@@ -115,7 +169,9 @@ async function applyReferralFor({ code, user, kamalId }) {
             referredUsername: user.username,
             referredKamalId: kid,
             status: 'applied',
-            creditsAwarded: reward * 2
+            creditsAwarded: referredReward + referrerReward,
+            referrerCredits: referrerReward,
+            referredCredits: referredReward
         });
     } catch (e) {
         if (e && e.code === 11000) {
@@ -131,20 +187,22 @@ async function applyReferralFor({ code, user, kamalId }) {
     // deleted so the referral can be retried.
     const { computeSocialTag } = require('../services/socialTagService');
     try {
+        // R1/R2: referral grants land in the PROMOTIONAL (non-transferable)
+        // balance — promoCredits grows alongside the total `credits`.
         const [refAfter, userAfter] = await Promise.all([
             User.findOneAndUpdate(
                 { _id: referrer._id },
                 {
-                    $inc: { credits: reward, creditsEarned: reward },
-                    $set: { tag: computeSocialTag((Number(referrer.creditsEarned) || 0) + reward) }
+                    $inc: { credits: referrerReward, creditsEarned: referrerReward, promoCredits: referrerReward },
+                    $set: { tag: computeSocialTag((Number(referrer.creditsEarned) || 0) + referrerReward) }
                 },
                 { new: true }
             ),
             User.findOneAndUpdate(
                 { _id: user._id },
                 {
-                    $inc: { credits: reward, creditsEarned: reward },
-                    $set: { tag: computeSocialTag((Number(user.creditsEarned) || 0) + reward) }
+                    $inc: { credits: referredReward, creditsEarned: referredReward, promoCredits: referredReward },
+                    $set: { tag: computeSocialTag((Number(user.creditsEarned) || 0) + referredReward) }
                 },
                 { new: true }
             )
@@ -162,7 +220,7 @@ async function applyReferralFor({ code, user, kamalId }) {
             {
                 username: referrer.username,
                 type: 'referral_bonus',
-                creditsChange: reward,
+                creditsChange: referrerReward,
                 newBalance: referrer.credits,
                 description: `Referral reward: ${user.username} joined with your code ${referrer.referralCode}`,
                 adminUser: 'referral-system'
@@ -170,7 +228,7 @@ async function applyReferralFor({ code, user, kamalId }) {
             {
                 username: user.username,
                 type: 'referral_bonus',
-                creditsChange: reward,
+                creditsChange: referredReward,
                 newBalance: user.credits,
                 description: `Welcome bonus: joined with ${referrer.username}'s code ${referrer.referralCode}`,
                 adminUser: 'referral-system'
@@ -182,7 +240,8 @@ async function applyReferralFor({ code, user, kamalId }) {
         ok: true,
         status: 200,
         referrerUsername: referrer.username,
-        creditsAdded: reward,
+        creditsAdded: referredReward,
+        referrerCreditsAdded: referrerReward,
         newBalance: user.credits,
         referralId: String(row._id)
     };
@@ -213,8 +272,9 @@ async function applyReferral(req, res) {
         }
         return res.json({
             success: true,
-            message: `Mubarak! ${result.creditsAdded} credits mil gaye — ${result.referrerUsername} ko bhi ${result.creditsAdded} mile.`,
+            message: `Mubarak! ${result.creditsAdded} credits mil gaye — ${result.referrerUsername} ko ${result.referrerCreditsAdded} mile.`,
             creditsAdded: result.creditsAdded,
+            referrerCreditsAdded: result.referrerCreditsAdded,
             newBalance: result.newBalance,
             referrerUsername: result.referrerUsername
         });
@@ -236,13 +296,87 @@ async function myReferrals(req, res) {
             return res.status(404).json({ success: false, error: 'Account nahi mila.' });
         }
         const code = await getOrAssignCode(user);
-        const count = await Referral.countDocuments({ referrerUserId: user._id, status: 'applied' });
+        const rows = await Referral.find({ referrerUserId: user._id, status: 'applied' }).lean();
+        // R1: earned = sum of the referrer-side grants actually recorded;
+        // legacy rows (no split fields) fall back to half of creditsAwarded.
+        const creditsEarned = rows.reduce(
+            (sum, r) => sum + (r.referrerCredits != null ? r.referrerCredits : Math.floor((Number(r.creditsAwarded) || 0) / 2)),
+            0
+        );
         return res.json({
             success: true,
             code,
-            count,
-            creditsEarned: count * REFERRAL_REWARD_CREDITS
+            count: rows.length,
+            creditsEarned
         });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: 'Kuch ghalat ho gaya. Thodi der baad try karo.' });
+    }
+}
+
+// GET /api/referral/me — R1 (2026-12-05) full referral analytics for the
+// PWA Refer & Earn section: code, share link, invited/successful counts,
+// credits earned, pending rewards (always 0 — grants are instant at
+// verified activation, there is no pending state), and recent history.
+async function referralMe(req, res) {
+    await connectToDatabase();
+    try {
+        const tokenUser = req.user && (req.user.username || req.user.sub);
+        if (!tokenUser) {
+            return res.status(401).json({ success: false, error: 'Session invalid hai. Dobara login karo.' });
+        }
+        const user = await User.findOne({ username: String(tokenUser).toLowerCase() });
+        if (!user) {
+            return res.status(404).json({ success: false, error: 'Account nahi mila.' });
+        }
+        const code = await getOrAssignCode(user);
+        const rows = await Referral.find({ referrerUserId: user._id, status: 'applied' })
+            .sort({ createdAt: -1 })
+            .lean();
+        const creditsEarned = rows.reduce(
+            (sum, r) => sum + (r.referrerCredits != null ? r.referrerCredits : Math.floor((Number(r.creditsAwarded) || 0) / 2)),
+            0
+        );
+        const cfg = await getReferralConfig();
+        return res.json({
+            success: true,
+            code,
+            link: referralLink(code),
+            referredCount: rows.length,
+            invitedCount: rows.length,
+            successfulReferrals: rows.length,
+            creditsEarned,
+            pendingRewards: 0,
+            newUserBonus: cfg.newUserBonus,
+            referrerReward: cfg.effectiveReferrerReward,
+            history: rows.slice(0, 20).map((r) => ({
+                referredUsername: r.referredUsername || '',
+                credits: r.referrerCredits != null ? r.referrerCredits : Math.floor((Number(r.creditsAwarded) || 0) / 2),
+                status: r.status,
+                createdAt: r.createdAt
+            }))
+        });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: 'Kuch ghalat ho gaya. Thodi der baad try karo.' });
+    }
+}
+
+// GET /api/referral/resolve?code=KML-XXXXXX — R2 QR-transfer helper: a
+// scanned/entered referral code identifies the receiver by USERNAME only
+// (no other account data). The client must still show a confirm screen —
+// resolving never sends anything.
+async function resolveCode(req, res) {
+    await connectToDatabase();
+    try {
+        const code = String(req.query?.code || '').trim();
+        if (!code) {
+            return res.status(400).json({ success: false, error: 'Code likho.' });
+        }
+        const owner = await findReferrer(code);
+        if (!owner) {
+            return res.status(404).json({ success: false, error: 'Yeh code kisi account ka nahi hai.' });
+        }
+        return res.json({ success: true, username: owner.username, code: owner.referralCode });
     } catch (e) {
         return res.status(500).json({ success: false, error: 'Kuch ghalat ho gaya. Thodi der baad try karo.' });
     }
@@ -252,7 +386,11 @@ module.exports = {
     REFERRAL_REWARD_CREDITS,
     deriveReferralCode,
     getOrAssignCode,
+    getReferralConfig,
+    referralLink,
     applyReferralFor,
     applyReferral,
-    myReferrals
+    myReferrals,
+    referralMe,
+    resolveCode
 };

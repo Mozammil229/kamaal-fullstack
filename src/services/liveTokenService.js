@@ -343,6 +343,11 @@ const LIVE_TOOLS = [
                 parameters: { type: 'OBJECT', properties: { fact: { type: 'STRING', description: 'The fact to save, in the user\'s own words, e.g. \'mera sheher Faisalabad hai\'' }, category: { type: 'STRING', description: 'personal, work, contact, device, preference, task or ephemeral (default personal)' } }, required: ['fact'] }
             },
             {
+                name: 'save_contact_relationship',
+                description: 'Save who a contact IS to the user (their relationship), e.g. \'ye Ali mera bhai hai\' -> name=Ali, relationship=bhai. Use ONLY when the user explicitly states a relationship — NEVER guess or infer one from chats, call history or names. Stored on-device only, keyed to the exact contact. Later, \'mere bhai ko message karo\' / \'uncle ko call karo\' resolves through the saved relationship. If the result is tag_ambiguous, ask the user which person — never pick one yourself.',
+                parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'The contact\'s spoken name, e.g. Ali' }, relationship: { type: 'STRING', description: 'The relationship exactly as the user stated it, e.g. bhai, uncle, dost, ammi' } }, required: ['name', 'relationship'] }
+            },
+            {
                 name: 'emergency_sos',
                 description: 'Emergency SOS: call the user\'s primary emergency contact and SMS all saved emergency contacts \'Mujhe madad chahiye\'. Use ONLY when the user clearly asks for emergency help (\'SOS bhejo\', \'madad chahiye\', \'emergency hai\', \'ghar walon ko bulao\'). This ALWAYS needs the user\'s explicit confirmation first — the system will ask; never claim SOS was sent until the tool result says sos_sent. Only the user\'s own saved contacts are contacted — never emergency services (112/15). If no contact is saved, tell the user to set one from Profile > Emergency SOS card.',
                 parameters: { type: 'OBJECT', properties: { note: { type: 'STRING', description: 'Optional short note from the user about the emergency, e.g. \'tabiyat kharab hai\'' } } }
@@ -361,6 +366,69 @@ const LIVE_TOOLS = [
                 name: 'look_through_camera',
                 description: 'Take ONE photo with the phone\'s back camera and look at it to answer the user\'s question. Use ONLY when the user explicitly asks you to look through the camera (\'camera se dekho\', \'ye kya hai camera se dekho\', \'saamne kya hai\'). This needs the user\'s explicit confirmation first — the system will ask. Never take a photo without the user asking. One photo only, never continuous.',
                 parameters: { type: 'OBJECT', properties: { question: { type: 'STRING', description: 'What the user wants to know, e.g. \'ye plant kaun sa hai?\'' } } }
+            },
+            // Automation Phase 1 (2026-12-05) — long-wait / completion
+            // detection (51st tool). Mirrors the app's VoxLiveTools
+            // declaration exactly (same name, params, description).
+            // LOCAL edit only — deploy = owner's word (OWED).
+            {
+                name: 'wait_for_change',
+                description: 'Wait (up to 60 seconds) until the screen visibly changes or a label appears/disappears — for slow work like image generation. Returns one honest result: changed / label_seen / label_gone / timed_out / app_switched / screen_off / denied / cancelled. \'timed_out\' means NOT done — NEVER claim success on timed_out. After \'changed\', if you need visual proof, call screen_vision_inspect ONCE — never poll it in a loop. The short \'wait\' tool (1-5s) is unchanged for quick loads.',
+                parameters: { type: 'OBJECT', properties: { timeout_ms: { type: 'NUMBER', description: 'Max wait in milliseconds, 1000-60000 (default 30000)' }, mode: { type: 'STRING', description: 'any_change (default), label_present or label_absent' }, labels: { type: 'STRING', description: 'Comma-separated element labels to watch for (required for label_present / label_absent), e.g. \'Download,Save\'' }, package: { type: 'STRING', description: 'Optional: expected foreground app package; if the user switches away, returns app_switched at once' } } }
+            },
+            // Automation Phase 2 (2026-12-05) — MediaStore newest-file
+            // verification (52nd tool). Mirrors the app's VoxLiveTools
+            // declaration exactly (same name, params, description).
+            // LOCAL edit only — deploy = owner's word (OWED).
+            {
+                name: 'newest_image',
+                description: 'Find the newest image saved in the gallery at or after a moment in time — use AFTER a download/save step to prove the file landed. Returns \'found\' with the image URI, name, size and saved time, or honest \'not_found\' / \'permission_needed\'. \'not_found\' means the download did NOT land — NEVER claim success on not_found, and never treat an old photo as the new one. This tool only checks; it downloads nothing itself.',
+                parameters: { type: 'OBJECT', properties: { since_ms: { type: 'NUMBER', description: 'Moment the download/save started, epoch milliseconds — only images saved at/after this count' }, path_contains: { type: 'STRING', description: 'Optional folder filter, e.g. \'Download\' or \'Pictures\'' } }, required: ['since_ms'] }
+            },
+            // Automation Phase 3 (2026-12-05) — WhatsApp media
+            // attach+send, SCREEN-FIRST (53rd tool). Mirrors the
+            // app's VoxLiveTools declaration exactly (same name,
+            // params, description). LOCAL edit only — deploy =
+            // owner's word (OWED).
+            {
+                name: 'send_media',
+                description: 'Send an image to a WhatsApp contact — the human way, on screen: opens WhatsApp, opens the chat, attaches the image and shows the preview. This ALWAYS needs the user\'s explicit confirmation first — the system will ask; tell the user WHO will get WHICH image and wait. Returns \'sent\' ONLY when the image + tick are seen in the chat, \'sent_unverified\' when the image is in the chat but the tick could not be read, \'preview_opened\' when WhatsApp\'s preview is open and the user must tap Send themselves, or honest failures (\'contact_ambiguous\' / \'ask_tag\' = ask the user, never guess; \'media_not_found\' = the image file is gone). NEVER claim the image was sent unless the result says \'sent\'.',
+                parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'Spoken contact name or relationship, e.g. \'Ali\' or \'mere bhai\'' }, uri: { type: 'STRING', description: 'The image content URI from newest_image' }, caption: { type: 'STRING', description: 'Optional caption text to send with the image' }, direct_method: { type: 'BOOLEAN', description: 'true ONLY when the user explicitly asked for the direct method instead of the on-screen flow' } }, required: ['name', 'uri'] }
+            },
+            // Automation Phase 5 (2026-12-05) — run_task multi-step
+            // runner (54th tool). Mirrors the app's VoxLiveTools
+            // declaration exactly (same name, params, description).
+            // LOCAL edit only — deploy = owner's word (OWED).
+            {
+                name: 'run_task',
+                description: 'Run a multi-step task from ONE short command: propose the full step plan and the phone validates and executes it step by step on screen (observe, act, verify), reporting real progress. Use for composite work like \'Gemini mein image banao aur Ali bhai ko WhatsApp par bhej do\'. steps_json is a JSON array string of steps: each {"step_id": unique id, "tool": a tool name OR capability id (gemini.open_app, gemini.select_image_tool, gemini.type_prompt, gemini.submit_prompt, gemini.await_result, gemini.open_result, gemini.download_result, gemini.verify_download, whatsapp.attach_media, whatsapp.send_message, whatsapp.call_contact), "args": {...}, "label": short human label, "verify": expected end-state, "depends_on": [step_ids], "retry": "none" or "once_on_fail" (never on send steps), "fallback_reason": required ONLY for open_app steps}. Max 12 steps. Screen steps resolve elements by label — NEVER coordinates (tap_screen / x / y args are rejected). Arg values may reference earlier step outputs with $templates, e.g. uri: "$image_uri" after a newest_image / gemini.verify_download step. Returns \'completed\' ONLY when every step is verified, else honest \'failed\' / \'cancelled\' / \'needs_user\' / \'paused\' / \'plan_rejected\' with per-step outcomes — NEVER claim the task is done unless the result says \'completed\'. Sends inside the plan still stop for the user\'s confirmation.',
+                parameters: { type: 'OBJECT', properties: { goal: { type: 'STRING', description: 'The user\'s goal in one short line, e.g. \'Gemini mein image banao aur Ali bhai ko WhatsApp par bhej do\'' }, steps_json: { type: 'STRING', description: 'JSON array string of steps (see description)' }, resume_task_id: { type: 'STRING', description: 'Optional: task_id from an earlier run_task result to RESUME that task from its checkpoint (same steps_json) instead of starting fresh' } }, required: ['goal', 'steps_json'] }
+            },
+            // Automation Phase 6 (2026-12-05) — teach-once hardening
+            // (55th tool, last stub unblocked). Mirrors the app's
+            // VoxLiveTools declaration exactly (same name, params,
+            // description). LOCAL edit only — deploy = owner's word
+            // (OWED). Prior appends intact (append-only).
+            {
+                name: 'teach_task',
+                description: 'Teach-once: learn a task from ONE demonstration, replay it verified, and remember \'ye mat karna\' prohibitions. action=start (with intent): begin recording — the USER then performs the taps themselves. action=finish: save the demonstrated skill — returns \'skill_learned\' ONLY after it is really saved, NEVER claim learned before that. action=cancel: discard the recording. action=list: show learned skills for the current app. action=replay (with skill_id or intent): run a learned skill step by step on screen, verifying each step on a fresh read — returns \'replayed\' ONLY when every step verified, \'replay_needs_confirm\' when a send/pay-like step needs the USER\'s own tap (then resume with start_step = step_index+1 after they tap), or honest \'replay_failed\' / \'replay_prohibited\' / \'skill_not_found\'. Recording is refused on sensitive/banking screens. action=prohibit (with label and/or package, optional target_action and statement): save a user prohibition — prohibited steps are refused, never executed. action=unprohibit: remove a prohibition (exact same package/label/target_action as saved). action=list_prohibitions: show saved prohibitions.',
+                parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'start, finish, cancel, list, replay, prohibit, unprohibit or list_prohibitions' }, intent: { type: 'STRING', description: 'For start/replay: what the task is, e.g. \'Gemini mein image download karna\'' }, skill_id: { type: 'STRING', description: 'For replay: exact skill id from list (or use intent instead)' }, start_step: { type: 'NUMBER', description: 'For replay resume after replay_needs_confirm: the step index to resume from (step_index+1)' }, package: { type: 'STRING', description: 'For prohibit/unprohibit/list: app package, e.g. \'com.whatsapp\' (default: current app for prohibit)' }, label: { type: 'STRING', description: 'For prohibit/unprohibit: exact button label, e.g. \'Send\'' }, target_action: { type: 'STRING', description: 'For prohibit/unprohibit: tap, type, scroll, swipe, back, pinch or any (default any)' }, statement: { type: 'STRING', description: 'For prohibit: the user\'s own words, e.g. \'ye mat karna\'' } }, required: ['action'] }
+            },
+            // A2.1 (2026-12-05) — User Profile Memory (56th + 57th
+            // tools). Mirrors the app's VoxLiveTools declarations
+            // exactly (same names, params, descriptions). LOCAL edit
+            // only — deploy = owner's word (OWED). Prior appends
+            // intact (append-only). Profile data itself stays
+            // on-device; these declarations carry no user data.
+            {
+                name: 'get_profile',
+                description: 'Read the user\'s saved profile from the phone\'s own database: name, preferred name, city, country, language. Use when the user asks \'mera naam kya hai\', \'main kaun hoon\', \'meri profile dikhao\', \'main kahan rehta hoon\', or asks about their saved details. The database answer is the truth — report exactly what it says. A field that says \'not_set\' is NOT saved: say so honestly and offer to save it — NEVER guess a name, city or any profile fact. Speak the city/country ONLY when the user asked about them; never volunteer personal details to a group or unprompted. \'unavailable\' means the profile could not be loaded — say so honestly.',
+                parameters: { type: 'OBJECT', properties: { field: { type: 'STRING', description: 'Optional: name, preferred_name, city, country or language. Empty = the whole profile.' } } }
+            },
+            {
+                name: 'update_profile',
+                description: 'Save, correct or delete ONE user profile fact (name, preferred name, city, country, language) — ONLY from what the user explicitly stated, in their own words. Use when the user says \'mera naam Y hai\' (field=name), \'mujhe Y bulao / mera pasandeeda naam Y hai\' (field=preferred_name), \'main X mein rehta hoon / mera sheher X hai\' (field=city), \'mera mulk X hai\' (field=country), \'meri zuban X hai\' (field=language), \'mera sheher delete karo\' (action=delete_field), or \'mera profile delete karo\' (action=delete_all). NEVER save a guessed or inferred fact — if you are not sure which field the user meant, ASK which one, never pick yourself. After saving, confirm back old to new (\'pehle X tha, ab Y kar diya\'). Deletes ALWAYS need the user\'s explicit confirmation first — the system will ask. Exact home address is never a profile field — never ask for it, never save it here.',
+                parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'set, delete_field or delete_all' }, field: { type: 'STRING', description: 'name, preferred_name, city, country or language (for set/delete_field)' }, value: { type: 'STRING', description: 'The exact value the user stated, in their words (for set)' } }, required: ['action'] }
             }
         ]
     }

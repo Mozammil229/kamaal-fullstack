@@ -52,7 +52,15 @@ let localConfig = {
     liveInstructions: 'Jawab hamesha 1 se 6 short lines mein do, dostana aur seedha — bina soche hue dikhaye, bina lambi tafseel ke.',
     // v91 (BugHunter DB P2-23): the retired gemini-2.5-flash was the default.
     currentModel: 'gemini-3.6-flash',
-    referralReward: 5
+    referralReward: 5,
+    // R1/R2 (2026-12-05): referral split rates + transfer limits (mirror of
+    // AppConfig schema defaults; admin-editable via updateConfig).
+    referralNewUserBonus: 2,
+    referralReferrerReward: 4,
+    referralMultiplier: 1,
+    referralMaxPerDayPerReferrer: 20,
+    transferMaxPerTx: 50,
+    transferDailyCap: 100
 };
 
 async function getActiveConfig() {

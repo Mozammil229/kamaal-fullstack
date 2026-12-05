@@ -29,6 +29,10 @@ const releaseRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too
 // JWT-authenticated so nobody can hold (or drain) another user's credits
 // by username alone.
 router.get('/credits', authenticateUser, creditController.getCredits);
+// R2 (2026-12-05): user-to-user transfer of PURCHASED credits only
+// (promo/referral credits never move). 10/min/user like confirm-patch.
+const transferRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many transfers. Try again in a minute.' });
+router.post('/credits/transfer', authenticateUser, transferRateLimit, creditController.transferCredits);
 router.post(['/deduct', '/credits/deduct'], authenticateUser, deductRateLimit, creditController.deductCredit);
 router.post('/authorize-patch', authenticateUser, authorizeRateLimit, creditController.authorizePatch);
 // P-1 (D-12b, server confirm): flips a minted authorization used:false ->

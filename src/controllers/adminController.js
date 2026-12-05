@@ -674,6 +674,13 @@ async function updateConfig(req, res) {
         whiteLabel,
         defaultSignupCredits,
         referralReward,
+        // R1/R2 (2026-12-05): referral split rates + transfer limits.
+        referralNewUserBonus,
+        referralReferrerReward,
+        referralMultiplier,
+        referralMaxPerDayPerReferrer,
+        transferMaxPerTx,
+        transferDailyCap,
         systemPrompt,
         currentModel,
         liveInstructions,
@@ -692,6 +699,18 @@ async function updateConfig(req, res) {
         const rr = Number(referralReward);
         if (!Number.isFinite(rr) || rr < 0) {
             return res.status(400).json({ success: false, error: 'referralReward must be a finite number >= 0.' });
+        }
+    }
+    // R1/R2 (2026-12-05): same finite-number guard for the new economy knobs.
+    for (const [field, value] of Object.entries({
+        referralNewUserBonus, referralReferrerReward, referralMultiplier,
+        referralMaxPerDayPerReferrer, transferMaxPerTx, transferDailyCap
+    })) {
+        if (value !== undefined) {
+            const n = Number(value);
+            if (!Number.isFinite(n) || n < 0) {
+                return res.status(400).json({ success: false, error: `${field} must be a finite number >= 0.` });
+            }
         }
     }
 
@@ -722,6 +741,13 @@ async function updateConfig(req, res) {
         if (whiteLabel !== undefined) set.whiteLabel = { ...conf.whiteLabel, ...whiteLabel };
         if (defaultSignupCredits !== undefined) set.defaultSignupCredits = Number(defaultSignupCredits);
         if (referralReward !== undefined) set.referralReward = Number(referralReward);
+        // R1/R2 (2026-12-05): referral split rates + transfer limits.
+        if (referralNewUserBonus !== undefined) set.referralNewUserBonus = Math.floor(Number(referralNewUserBonus));
+        if (referralReferrerReward !== undefined) set.referralReferrerReward = Math.floor(Number(referralReferrerReward));
+        if (referralMultiplier !== undefined) set.referralMultiplier = Number(referralMultiplier);
+        if (referralMaxPerDayPerReferrer !== undefined) set.referralMaxPerDayPerReferrer = Math.floor(Number(referralMaxPerDayPerReferrer));
+        if (transferMaxPerTx !== undefined) set.transferMaxPerTx = Math.floor(Number(transferMaxPerTx));
+        if (transferDailyCap !== undefined) set.transferDailyCap = Math.floor(Number(transferDailyCap));
         if (systemPrompt !== undefined) set.systemPrompt = systemPrompt;
         if (currentModel !== undefined) set.currentModel = currentModel;
         // VOXPILOT PHASE 2 (v58): admin-editable Live custom instructions.

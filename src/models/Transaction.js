@@ -4,7 +4,7 @@ const TransactionSchema = new mongoose.Schema({
     username: { type: String, required: true, index: true },
     type: {
         type: String,
-        enum: ['admin_grant', 'admin_deduct', 'voucher_redeem', 'payment_approval', 'usage_deduct', 'referral_bonus'],
+        enum: ['admin_grant', 'admin_deduct', 'voucher_redeem', 'payment_approval', 'usage_deduct', 'referral_bonus', 'transfer_out', 'transfer_in'],
         default: 'admin_grant'
     },
     creditsChange: { type: Number, required: true },

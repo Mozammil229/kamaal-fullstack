@@ -5,7 +5,7 @@ const { computeSocialTag } = require('./socialTagService');
 /**
  * Concurrency-Safe Credit Modification with Persistent Ledger Logging
  */
-async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry }) {
+async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst }) {
     if (!username) throw new Error('Username required for credit modification.');
     const delta = Number(amount);
     if (isNaN(delta) || delta === 0) throw new Error('Valid non-zero amount required.');
@@ -19,6 +19,10 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
     // PHASE E: positive deltas also grow lifetime-earned (drives TAG badges).
     const inc = { credits: delta };
     if (delta > 0) inc.creditsEarned = delta;
+    // R2 (2026-12-05): promo grants (referral rewards) also grow the
+    // non-transferable subset. `credits` remains the total every existing
+    // reader (incl. hold/commit) sees — those paths are byte-unchanged.
+    if (delta > 0 && promo === true) inc.promoCredits = delta;
     const updatedUser = await User.findOneAndUpdate(
         filter,
         { $inc: inc },
@@ -30,6 +34,32 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
         const existing = await User.findOne({ username });
         if (!existing) throw new Error(`User '${username}' not found.`);
         throw new Error(`Insufficient credits. Current balance: ${existing.credits}`);
+    }
+
+    // R2 (2026-12-05): promo-first spend. On any deduction the promotional
+    // subset shrinks first (promoCredits += delta, delta<0), floored at 0
+    // and capped at the new total — one pipeline update keeps the
+    // invariant 0 <= promoCredits <= credits. Best-effort like the tag
+    // recompute below: the balance already moved atomically above.
+    // EXCEPTION: credit transfers pass promoFirst:false — a transfer is
+    // validated against the purchased (transferable) balance only, so the
+    // promo subset must NOT shrink when purchased credits move out.
+    if (delta < 0 && promoFirst !== false) {
+        try {
+            await User.updateOne({ _id: updatedUser._id }, [
+                {
+                    $set: {
+                        promoCredits: {
+                            $max: [0, { $min: [{ $add: [{ $ifNull: ['$promoCredits', 0] }, delta] }, '$credits'] }]
+                        }
+                    }
+                }
+            ]);
+            const fresh = await User.findOne({ _id: updatedUser._id }).select('promoCredits').lean();
+            if (fresh) updatedUser.promoCredits = fresh.promoCredits;
+        } catch (e) {
+            console.error('[ledger] promo-first adjust failed after balance move:', e.message);
+        }
     }
 
     // PHASE E: recompute the TAG badge from lifetime-earned (best effort,

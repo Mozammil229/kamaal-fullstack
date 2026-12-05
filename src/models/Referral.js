@@ -21,6 +21,11 @@ const ReferralSchema = new mongoose.Schema({
     // Total credits awarded by this row (5 referrer + 5 referred = 10).
     // v91 (BugHunter DB P1-12): default was 40 with a stale "20+20" comment.
     creditsAwarded: { type: Number, default: 10 },
+    // R1 (2026-12-05): per-side split actually granted (admin-configurable
+    // rates: new-user bonus + referrer reward). Legacy rows lack these;
+    // readers fall back to creditsAwarded / 2 per side.
+    referrerCredits: { type: Number, default: null },
+    referredCredits: { type: Number, default: null },
     createdAt: { type: Date, default: Date.now, index: true }
 });
 

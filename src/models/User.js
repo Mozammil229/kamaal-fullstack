@@ -24,6 +24,13 @@ const UserSchema = new mongoose.Schema({
     token: { type: String, default: '' },
     deviceId: { type: String, default: '', index: true },
     credits: { type: Number, default: 2 },
+    // R2 (2026-12-05) — promotional/referral credits: the NON-transferable
+    // subset of `credits` (total spendable = purchased + promo; `credits`
+    // stays the single balance the hold/commit paths read, unchanged).
+    // Migration choice: pre-existing balances are purchased/transferable,
+    // so this defaults to 0. Referral rewards increment BOTH fields.
+    // Invariant: 0 <= promoCredits <= credits (enforced in ledgerService).
+    promoCredits: { type: Number, default: 0 },
     // P-1b (D-12c, HOLD MODEL): optimistic-concurrency sequence for
     // authorize-patch. Only authorize mints PatchAuthorization rows, and
     // the count-live-holds -> mint sequence is serialized by an atomic

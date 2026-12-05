@@ -193,7 +193,10 @@ async function register(req, res) {
     // (+ optional model/appVersion). Backward compatible: old clients that
     // send only {username, password} still register (name defaults to the
     // username, phone stays empty, no device record beyond deviceId).
-    const { username, password, name, email, phone, deviceId, deviceHash, displayId, model, appVersion, referralCode } = req.body || {};
+    const { username, password, name, email, phone, deviceId, deviceHash, displayId, model, appVersion, referralCode, ref } = req.body || {};
+    // R1 (2026-12-05): the PWA sends the ?ref=CODE attribution as either
+    // `referralCode` (Android shape) or `ref` (link param name). One value.
+    const effectiveReferralCode = referralCode || ref || '';
     if (!username || !password) {
         return res.status(400).json({ success: false, error: 'Username and Password are required.' });
     }
@@ -289,7 +292,7 @@ async function register(req, res) {
         // the new _id). Base signup credits only here.
         // v91 (BugHunter DB P2-24): `|| 2` silently overrode an admin-set 0.
         const baseCredits = conf?.defaultSignupCredits ?? 2;
-        const pendingReferralCode = referralCode ? String(referralCode).trim() : '';
+        const pendingReferralCode = effectiveReferralCode ? String(effectiveReferralCode).trim() : '';
 
         // Phone uniqueness (defense in depth alongside the partial unique index).
         if (cleanPhone !== '') {
@@ -310,7 +313,7 @@ async function register(req, res) {
             displayKamalId: String(displayId || '').slice(0, 32),
             credits: baseCredits,
             referralCode: userReferral,
-            referredBy: referralCode || '',
+            referredBy: effectiveReferralCode || '',
             registeredVia: registeredViaFromReq(req),
             status: 'active',
             tier: 'FREE',
@@ -354,7 +357,10 @@ async function register(req, res) {
                 const applied = await applyReferralFor({
                     code: pendingReferralCode,
                     user: newUser,
-                    kamalId: String(displayId || '').trim()
+                    // R1: deviceHash is the strongest duplicate-account key;
+                    // displayId next; applyReferralFor falls back to the
+                    // per-user key for web registers carrying neither.
+                    kamalId: String(deviceHash || displayId || '').trim()
                 });
                 referralApplied = applied.ok === true;
             } catch (_) { /* referral is best-effort */ }

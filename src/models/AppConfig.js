@@ -51,7 +51,21 @@ const AppConfigSchema = new mongoose.Schema({
     currentModel: { type: String, default: 'gemini-3.6-flash' },
     // v91 (BugHunter DB P1-12): the live-verified reward is 5+5. Default was
     // 10 and nothing ever read it; referralController now reads this value.
-    referralReward: { type: Number, default: 5 }
+    // R1 (2026-12-05): SUPERSEDED by the split rates below (new-user bonus /
+    // referrer reward / multiplier). Kept for admin back-compat; no longer read.
+    referralReward: { type: Number, default: 5 },
+    // R1 (2026-12-05) — referral economy, admin-editable. Rewards land in the
+    // PROMOTIONAL (non-transferable) balance. Effective referrer reward =
+    // floor(referralReferrerReward * referralMultiplier).
+    referralNewUserBonus: { type: Number, default: 2 },
+    referralReferrerReward: { type: Number, default: 4 },
+    referralMultiplier: { type: Number, default: 1 },
+    // Fraud threshold: max rewarded referrals per referrer per UTC day.
+    referralMaxPerDayPerReferrer: { type: Number, default: 20 },
+    // R2 (2026-12-05) — credit transfer limits, admin-editable. Only the
+    // transferable (purchased) balance can move; promo credits never transfer.
+    transferMaxPerTx: { type: Number, default: 50 },
+    transferDailyCap: { type: Number, default: 100 }
 });
 
 module.exports = mongoose.models.AppConfig || mongoose.model('AppConfig', AppConfigSchema);

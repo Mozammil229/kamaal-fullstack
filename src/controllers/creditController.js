@@ -32,9 +32,14 @@ async function getCredits(req, res) {
         // authorize with. Additive fields — the balance itself is unchanged
         // by a hold; only confirm / recipe-issue deducts.
         const held = await countLiveHolds(username);
+        // R2 (2026-12-05): credit-type split (additive). promoCredits =
+        // non-transferable subset; transferable = total - promo - holds.
+        const promoCredits = Math.max(0, Math.min(Number(user.promoCredits) || 0, Number(user.credits) || 0));
         return res.json({
             success: true,
             credits: user.credits,
+            promoCredits,
+            transferableCredits: Math.max(0, (Number(user.credits) || 0) - promoCredits - held),
             creditsHeld: held,
             creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held),
             tier: user.tier,
@@ -112,6 +117,141 @@ async function deductCredit(req, res) {
         if (e.message.includes('Insufficient credits')) {
             return res.status(402).json({ success: false, error: 'Insufficient credits. Please upgrade or redeem voucher.' });
         }
+        return serverError(res, e);
+    }
+}
+
+// R2 (2026-12-05) — POST /api/credits/transfer {toUsername, amount}.
+// Moves PURCHASED (transferable) credits between users. Promo/referral
+// credits NEVER transfer (server-enforced: amount must fit inside
+// credits - promoCredits - liveHolds). Limits are admin-configurable
+// (AppConfig.transferMaxPerTx / transferDailyCap). Both sides get ledger
+// rows (transfer_out / transfer_in) visible in GET /api/my/transactions.
+// Hold/commit code paths are untouched — this is a separate path that
+// only reads the live-hold count, exactly like deductCredit does.
+async function transferCredits(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline. Financial operations require authoritative database connection.' });
+    }
+    const senderName = req.user?.username;
+    if (!senderName) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+    const { toUsername, amount } = req.body || {};
+    const amt = Number(amount);
+    if (!Number.isInteger(amt) || amt < 1) {
+        return res.status(400).json({ success: false, error: 'Amount must be a whole number of at least 1 credit.' });
+    }
+    const receiverName = String(toUsername || '').trim().toLowerCase();
+    if (!receiverName) {
+        return res.status(400).json({ success: false, error: 'Receiver username likho.' });
+    }
+    if (receiverName === String(senderName).toLowerCase()) {
+        return res.status(400).json({ success: false, error: 'Apne aap ko credits nahi bhej sakte.' });
+    }
+
+    try {
+        // Admin-configurable limits (sane defaults when config is absent).
+        let maxPerTx = 50;
+        let dailyCap = 100;
+        try {
+            const { getActiveConfig } = require('./configController');
+            const conf = await getActiveConfig();
+            const m = Number(conf?.transferMaxPerTx);
+            if (Number.isFinite(m) && m >= 1) maxPerTx = Math.floor(m);
+            const d = Number(conf?.transferDailyCap);
+            if (Number.isFinite(d) && d >= 1) dailyCap = Math.floor(d);
+        } catch (_) { /* defaults stand */ }
+        if (amt > maxPerTx) {
+            return res.status(400).json({ success: false, error: `Ek transfer mein zyada se zyada ${maxPerTx} credits bhej sakte ho.` });
+        }
+
+        const receiver = await User.findOne({ username: receiverName });
+        if (!receiver) {
+            return res.status(404).json({ success: false, error: 'Receiver account nahi mila. Username check karo.' });
+        }
+        if (receiver.status === 'banned') {
+            return res.status(403).json({ success: false, error: 'Receiver account banned hai.' });
+        }
+
+        const sender = await User.findOne({ username: senderName });
+        if (!sender) return res.status(404).json({ success: false, error: 'User not found.' });
+        if (sender.status === 'banned') return res.status(403).json({ success: false, error: 'Account banned.' });
+
+        // Daily cap: sum of today's (UTC) outgoing transfers + this one.
+        const dayStart = new Date();
+        dayStart.setUTCHours(0, 0, 0, 0);
+        const sentToday = await Transaction.aggregate([
+            { $match: { username: sender.username, type: 'transfer_out', createdAt: { $gte: dayStart } } },
+            { $group: { _id: null, total: { $sum: { $abs: '$creditsChange' } } } }
+        ]);
+        const sentTotal = sentToday.length ? Number(sentToday[0].total) || 0 : 0;
+        if (sentTotal + amt > dailyCap) {
+            return res.status(429).json({ success: false, error: `Daily transfer limit (${dailyCap} credits) poori ho gayi hai.` });
+        }
+
+        // Transferable = purchased balance only: total - promo - live holds.
+        const held = await countLiveHolds(sender.username);
+        const promo = Math.max(0, Math.min(Number(sender.promoCredits) || 0, Number(sender.credits) || 0));
+        const transferable = (Number(sender.credits) || 0) - promo - held;
+        if (amt > transferable) {
+            return res.status(402).json({
+                success: false,
+                error: 'Transferable credits kam hain. Referral/promo credits transfer nahi hote — sirf purchased credits bheje ja sakte hain.',
+                transferableCredits: Math.max(0, transferable)
+            });
+        }
+
+        // Deduct sender first (atomic balance guard inside modifyCredits;
+        // promoFirst:false so the promo subset is untouched by transfers).
+        let deducted;
+        try {
+            deducted = await modifyCredits({
+                username: sender.username,
+                amount: -amt,
+                type: 'transfer_out',
+                description: `Sent ${amt} credit${amt === 1 ? '' : 's'} to @${receiver.username}`,
+                adminUser: 'transfer-system',
+                promoFirst: false
+            });
+        } catch (e) {
+            if (String(e.message || '').includes('Insufficient credits')) {
+                return res.status(402).json({ success: false, error: 'Insufficient credits.' });
+            }
+            throw e;
+        }
+
+        // Credit receiver; on failure refund the sender in full.
+        try {
+            await modifyCredits({
+                username: receiver.username,
+                amount: amt,
+                type: 'transfer_in',
+                description: `Received ${amt} credit${amt === 1 ? '' : 's'} from @${sender.username}`,
+                adminUser: 'transfer-system'
+            });
+        } catch (creditErr) {
+            try {
+                await modifyCredits({
+                    username: sender.username,
+                    amount: amt,
+                    type: 'transfer_in',
+                    description: `Transfer refund: ${amt} credit${amt === 1 ? '' : 's'} returned (receiver credit failed)`,
+                    adminUser: 'transfer-system'
+                });
+            } catch (_) { /* refund best-effort; original error surfaces */ }
+            return serverError(res, creditErr);
+        }
+
+        const fresh = deducted.user;
+        return res.json({
+            success: true,
+            sent: amt,
+            toUsername: receiver.username,
+            newBalance: fresh.credits,
+            transferableCredits: Math.max(0, (Number(fresh.credits) || 0) - promo - held)
+        });
+    } catch (e) {
         return serverError(res, e);
     }
 }
@@ -878,6 +1018,8 @@ async function submitPaymentProof(req, res) {
 module.exports = {
     getCredits,
     deductCredit,
+    // R2 (2026-12-05): user-to-user credit transfer (purchased balance only).
+    transferCredits,
     authorizePatch,
     confirmPatch,
     releasePatch,
