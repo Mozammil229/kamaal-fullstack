@@ -9,7 +9,7 @@ const Transaction = require('../models/Transaction');
 const ChatMessage = require('../models/ChatMessage');
 const SupportMessage = require('../models/SupportMessage');
 const AppConfig = require('../models/AppConfig');
-const { revokeToken } = require('../middleware/auth');
+const { revokeToken, timingSafeSecretEqual } = require('../middleware/auth');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const { ADMIN_COOKIE, CSRF_COOKIE, setCookie, clearCookie, parseCookies } = require('../utils/pwaCookies');
 // SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
@@ -34,7 +34,9 @@ async function adminLogin(req, res) {
         return res.status(400).json({ success: false, error: 'Username and password required.' });
     }
 
-    if (username === env.ADMIN_USER && password === env.ADMIN_PASS) {
+    // STAGE B (2026-12-05): timing-safe compares (digest + timingSafeEqual)
+    // so the single owner credential cannot be probed byte-by-byte.
+    if (timingSafeSecretEqual(username, env.ADMIN_USER) && timingSafeSecretEqual(password, env.ADMIN_PASS)) {
         const expiresAt = Date.now() + env.ADMIN_TOKEN_TTL_MS;
         const sessionToken = jwt.sign(
             {

@@ -56,13 +56,25 @@ async function registerDevice(req, res) {
 
     try {
         const now = new Date();
-        const update = {
-            displayId: cleanStr(body.displayId, 32),
-            model: cleanStr(body.model, 128),
-            appVersion: cleanStr(body.appVersion, 32),
-            lastSeenAt: now
-        };
-        if (userId) update.userId = userId;
+        // STAGE B FIX (2026-12-05) — rebind hijack: the upsert used to
+        // overwrite userId with ANY authenticated caller's id, so user B
+        // who learned user A's deviceHash could steal the binding (and
+        // A's /my/devices + resolve-restore would point at B). A device
+        // already bound to a DIFFERENT user keeps its binding: the
+        // caller only refreshes lastSeenAt. Binding happens only when
+        // the device is unbound or already bound to the caller. (The
+        // app's hardware lock already forbids a second account on one
+        // device, so no legit flow rebinds across users here.)
+        const existing = await Device.findOne({ deviceHash }).select('userId displayId').lean();
+        const boundToOther = !!(existing && existing.userId
+            && (!userId || String(existing.userId) !== String(userId)));
+        const update = { lastSeenAt: now };
+        if (!boundToOther) {
+            update.displayId = cleanStr(body.displayId, 32);
+            update.model = cleanStr(body.model, 128);
+            update.appVersion = cleanStr(body.appVersion, 32);
+            if (userId) update.userId = userId;
+        }
         const device = await Device.findOneAndUpdate(
             { deviceHash },
             { $set: update, $setOnInsert: { deviceHash, firstSeenAt: now } },

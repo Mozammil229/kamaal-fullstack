@@ -24,6 +24,20 @@ function hashToken(token) {
     return crypto.createHash('sha256').update(String(token).trim()).digest('hex');
 }
 
+// STAGE B (2026-12-05): timing-safe secret comparison for the admin
+// credential paths (adminLogin + the ADMIN_PASS direct-key fallback).
+// Plain === leaks the match prefix length through response timing;
+// comparing SHA-256 digests with timingSafeEqual does not (same pattern
+// as the cron/ops secret checks). Empty configured secret never matches.
+function timingSafeSecretEqual(a, b) {
+    const sa = String(a == null ? '' : a);
+    const sb = String(b == null ? '' : b);
+    if (!sa || !sb) return false;
+    const ha = crypto.createHash('sha256').update(sa).digest();
+    const hb = crypto.createHash('sha256').update(sb).digest();
+    return crypto.timingSafeEqual(ha, hb);
+}
+
 async function isTokenRevoked(token) {
     const thash = hashToken(token);
     if (localRevocationSet.has(thash)) return true;
@@ -172,7 +186,7 @@ async function requireAdminAuth(req, res, next) {
     // SECURITY FIX: removed hardcoded fallback tokens ('ADmin', ADMIN_USER).
     // Only env.ADMIN_PASS (a long random secret) or a valid admin JWT is accepted.
     // 4D: header tokens only — a cookie value is never compared to ADMIN_PASS.
-    if (!viaCookie && env.ADMIN_PASS && token === env.ADMIN_PASS) {
+    if (!viaCookie && env.ADMIN_PASS && timingSafeSecretEqual(token, env.ADMIN_PASS)) {
         req.adminUser = env.ADMIN_USER;
         req.adminRole = 'admin';
         return next();
@@ -186,6 +200,7 @@ module.exports = {
     requireAdminAuth,
     revokeToken,
     isTokenRevoked,
+    timingSafeSecretEqual,
     // Test hook (4A): lets the regression suite assert the bound without a DB.
     _localRevocationCount: () => localRevocationSet.size,
     MAX_LOCAL_REVOCATIONS
