@@ -32,6 +32,10 @@ const STATE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 const EXEMPT_PATHS = new Set([
     'POST /pwa/auth/login',
     'POST /pwa/auth/refresh',
+    // STAGE B (2026-12-05): session-establishing like login/refresh —
+    // requires a valid legacy Bearer token, so a cross-site POST
+    // without the token cannot use it.
+    'POST /pwa/auth/exchange',
     'POST /admin/login',
     'POST /auth/login',
     'POST /login',

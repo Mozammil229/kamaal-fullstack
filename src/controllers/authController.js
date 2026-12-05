@@ -633,6 +633,19 @@ async function googleLogin(req, res) {
         await User.updateOne({ _id: user._id }, { $set: { token, lastActiveAt: new Date() } });
         user.token = token;
 
+        // STAGE B (2026-12-05): ALSO issue the PWA cookie session so the
+        // web client can migrate off the localStorage JWT (FE-01).
+        // Additive only — the {token, user} body below is unchanged for
+        // Android/existing clients. Lazy require avoids a load-time
+        // cycle (pwaAuthController requires this module). Best-effort:
+        // a cookie-issuance failure must never fail a valid Google login.
+        try {
+            const { issueSessionForUser } = require('./pwaAuthController');
+            await issueSessionForUser(res, req, user);
+        } catch (e) {
+            console.warn('Google login: PWA cookie session issuance failed:', e.message);
+        }
+
         return res.json({
             success: true,
             message: 'Login authorized.',

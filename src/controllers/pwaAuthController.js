@@ -342,6 +342,57 @@ function createPwaAuthHandlers(deps = {}) {
         return res.status(401).json({ success: false, error: 'Authorization header required.' });
     }
 
+    // STAGE B (2026-12-05) — POST /api/pwa/auth/exchange: one-time
+    // migration for existing PWA sessions that still hold the legacy
+    // 30-day Bearer JWT in localStorage (FE-01). The client presents
+    // that Bearer token ONCE; the server runs the same checks as
+    // authenticateUser (revocation, jwt.verify with JWT_SECRET, banned),
+    // issues a full cookie session (new refresh family), and REVOKES
+    // the legacy token so the localStorage copy is dead from that
+    // moment. A pwa-access token is refused — it is already a cookie
+    // session and must never mint a fresh 30-day refresh family.
+    // Response shape matches pwa login: {success, user}, no token value.
+    async function exchange(req, res) {
+        await db.connect();
+        if (!db.isConnected()) {
+            return res.status(503).json({ success: false, error: 'Database offline. Please try again.' });
+        }
+        const { isTokenRevoked } = require('../middleware/auth');
+        const bearer = req.headers['authorization']?.replace(/^Bearer\s+/i, '');
+        const legacyToken = (typeof bearer === 'string' && bearer.trim()) ? bearer.trim() : null;
+        if (!legacyToken) {
+            return res.status(401).json({ success: false, error: 'Authorization header required.' });
+        }
+        if (await isTokenRevoked(legacyToken)) {
+            return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+        }
+        let decoded;
+        try {
+            decoded = jwt.verify(legacyToken, require('../config/env').JWT_SECRET);
+        } catch (_) {
+            return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+        }
+        if (!decoded || !decoded.username || decoded.typ === 'pwa-access') {
+            return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+        }
+        try {
+            const user = await UserModel.findOne({ username: decoded.username });
+            if (!user) {
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+            }
+            if (user.status === 'banned') {
+                return res.status(403).json({ success: false, error: 'Account banned.' });
+            }
+            await issueSession(res, req, user, crypto.randomUUID());
+            // Kill the legacy token AFTER the new session is issued, so a
+            // failure above never strands the user logged-out.
+            await revokeToken(legacyToken, 'pwa_exchange');
+            return res.json({ success: true, user: toSafePwaUser(user) });
+        } catch (e) {
+            return serverError(res, e);
+        }
+    }
+
     // POST /api/pwa/auth/logout — requires auth (route middleware).
     // Revokes this session's refresh token + the access token, clears cookies.
     async function logout(req, res) {
@@ -387,15 +438,37 @@ function createPwaAuthHandlers(deps = {}) {
         return res.json({ success: true, message: 'Logged out everywhere.' });
     }
 
-    return { login, refresh, getCsrfToken, logoutAuth, logout, logoutEverywhere };
+    return { login, refresh, getCsrfToken, logoutAuth, logout, logoutEverywhere, exchange };
 }
 
 // Default handlers (real models, real DB) — what the routes file uses.
 const defaultHandlers = createPwaAuthHandlers();
 
+// STAGE B (2026-12-05): issue a full PWA cookie session for an
+// already-authenticated user OUTSIDE the pwa login flow (Google sign-in
+// in authController). Same cookies/family semantics as pwa login —
+// additive only: the caller still returns its legacy {token, user}
+// body unchanged for Android/existing-client compatibility.
+async function issueSessionForUser(res, req, user) {
+    const refreshValue = crypto.randomBytes(32).toString('hex');
+    const csrfValue = crypto.randomBytes(32).toString('hex');
+    const now = new Date();
+    await DefaultRefreshToken.create({
+        tokenHash: sha256Hex(refreshValue),
+        userId: user._id,
+        familyId: crypto.randomUUID(),
+        expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
+        revokedAt: null,
+        replacedByHash: null,
+        createdAt: now
+    });
+    setSessionCookies(res, req, signAccessToken(user), refreshValue, csrfValue);
+}
+
 module.exports = {
     createPwaAuthHandlers,
     ...defaultHandlers,
+    issueSessionForUser,
     GENERIC_LOGIN_ERROR,
     GENERIC_SESSION_ERROR
 };

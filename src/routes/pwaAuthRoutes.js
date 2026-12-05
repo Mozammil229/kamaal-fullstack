@@ -37,6 +37,15 @@ const pwaRefreshLimit = rateLimit({
     message: 'Too many refresh attempts. Try again in a minute.'
 });
 router.post('/refresh', pwaRefreshLimit, pwaAuthController.refresh);
+// STAGE B (2026-12-05): one-time legacy-Bearer -> cookie-session
+// exchange for existing localStorage sessions (FE-01 migration).
+// 10/min per IP — a legit client calls it once, ever.
+const pwaExchangeLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    message: 'Too many session exchange attempts. Try again in a minute.'
+});
+router.post('/exchange', pwaExchangeLimit, pwaAuthController.exchange);
 // 4E F-01/F-02: GET /api/pwa/auth/csrf — hands the double-submit CSRF
 // value to an already-authenticated (cookie) session. GET, so the CSRF
 // guard does not apply to it.
