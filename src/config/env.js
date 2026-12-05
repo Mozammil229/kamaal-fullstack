@@ -81,5 +81,15 @@ module.exports = {
     // Served ONLY by GET /api/engine/key to JWT-authenticated users.
     // NO code default: unset = endpoint fails closed (503). The value
     // lives in the Vercel environment, never in git.
-    ENGINE_ENCRYPTION_KEY: (process.env.ENGINE_ENCRYPTION_KEY || '').trim()
+    ENGINE_ENCRYPTION_KEY: (process.env.ENGINE_ENCRYPTION_KEY || '').trim(),
+    // GOLDEN-100 G2 (2026-12-05) — WhatsApp OTP password reset sender.
+    // WHATSAPP_OTP_WEBHOOK_URL points at the Baileys bot service endpoint
+    // that delivers the reset code (contract in README.md: POST JSON
+    // {phone, message}, 2xx within 8s). NO code default: unset = the
+    // reset-request endpoint answers an honest 503 for every phone.
+    // WHATSAPP_OTP_WEBHOOK_SECRET (optional) is sent as the
+    // X-Webhook-Secret header so the bot can authenticate the caller.
+    // Both live in the Vercel environment, never in git.
+    WHATSAPP_OTP_WEBHOOK_URL: (process.env.WHATSAPP_OTP_WEBHOOK_URL || '').trim(),
+    WHATSAPP_OTP_WEBHOOK_SECRET: (process.env.WHATSAPP_OTP_WEBHOOK_SECRET || '').trim()
 };

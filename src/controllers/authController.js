@@ -381,6 +381,12 @@ async function register(req, res) {
             } catch (_) { /* referral is best-effort */ }
         }
 
+        // GOLDEN-100 G2: WhatsApp welcome message (fire-and-forget;
+        // only when the new account has a phone; never blocks signup).
+        try {
+            require('../services/whatsappService').notifyUserWhatsApp(newUser, 'welcome', {});
+        } catch (_) { /* notifications never fail registration */ }
+
         return res.json({
             success: true,
             message: 'Registration approved.',

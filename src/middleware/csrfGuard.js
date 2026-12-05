@@ -39,7 +39,11 @@ const EXEMPT_PATHS = new Set([
     'POST /admin/login',
     'POST /auth/login',
     'POST /login',
-    'POST /auth/google'
+    'POST /auth/google',
+    // GOLDEN-100 G2 (2026-12-05): pre-login password reset — no session
+    // exists yet (the OTP itself is the credential), same class as login.
+    'POST /auth/password-reset/request',
+    'POST /auth/password-reset/verify'
 ]);
 
 function csrfGuard(req, res, next) {

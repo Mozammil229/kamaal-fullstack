@@ -10,6 +10,9 @@ const ChatMessage = require('../models/ChatMessage');
 const SupportMessage = require('../models/SupportMessage');
 const AppConfig = require('../models/AppConfig');
 const Referral = require('../models/Referral');
+// GOLDEN-100 G2 (2026-12-05): password-reset counts for telemetry
+// (AdminAudit rows written by passwordResetController; counts only).
+const AdminAudit = require('../models/AdminAudit');
 const { revokeToken, timingSafeSecretEqual } = require('../middleware/auth');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const { ADMIN_COOKIE, CSRF_COOKIE, setCookie, clearCookie, parseCookies } = require('../utils/pwaCookies');
@@ -90,12 +93,19 @@ async function getTelemetry(req, res) {
     try {
         const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000);
         let totalUsers = 0, activeUsers = 0, vipUsers = 0, pendingPayments = 0, totalPatches = 0, total4KEnhances = 0;
+        // GOLDEN-100 G2: WhatsApp-OTP password-reset counts (audit rows;
+        // counts only — codes/hashes are never stored in the audit trail).
+        let passwordResetRequests24h = 0, passwordResetRequestsTotal = 0, passwordResetCompleted24h = 0;
 
         if (isDbConnected()) {
             totalUsers = await User.countDocuments();
             activeUsers = await User.countDocuments({ lastActiveAt: { $gte: fifteenMinsAgo } });
             vipUsers = await User.countDocuments({ isPro: true });
             pendingPayments = await PaymentProof.countDocuments({ status: 'pending' });
+            const dayAgoMs = Date.now() - 24 * 60 * 60 * 1000;
+            passwordResetRequests24h = await AdminAudit.countDocuments({ action: 'password_reset_requested', createdAt: { $gte: dayAgoMs } });
+            passwordResetRequestsTotal = await AdminAudit.countDocuments({ action: 'password_reset_requested' });
+            passwordResetCompleted24h = await AdminAudit.countDocuments({ action: 'password_reset_completed', createdAt: { $gte: dayAgoMs } });
 
             const statsAgg = await User.aggregate([
                 { $group: { _id: null, patches: { $sum: '$stats.videosPatched' }, enhances: { $sum: '$stats.videosEnhanced4K' } } }
@@ -115,6 +125,9 @@ async function getTelemetry(req, res) {
                 pendingPayments,
                 totalPatches,
                 total4KEnhances,
+                passwordResetRequests24h,
+                passwordResetRequestsTotal,
+                passwordResetCompleted24h,
                 dbStatus: isDbConnected() ? 'ONLINE (Atlas)' : 'STANDBY',
                 serverTime: Date.now()
             }
@@ -491,6 +504,14 @@ async function reviewPayment(req, res) {
                 } catch (e) {
                     console.error('[reviewPayment] notify message failed:', e.message);
                 }
+                // GOLDEN-100 G2: WhatsApp payment-approved message
+                // (fire-and-forget; phone on record only).
+                try {
+                    require('../services/whatsappService').notifyUserWhatsApp(user, 'payment_approved', {
+                        credits: grantedCredits,
+                        amount: proof.amount
+                    });
+                } catch (_) { /* notifications never fail a review */ }
             }
 
             return res.json({ success: true, message: 'Payment approved.' });
@@ -504,6 +525,15 @@ async function reviewPayment(req, res) {
             if (!claimed) {
                 return res.status(400).json({ success: false, error: 'Payment proof was already processed.' });
             }
+            // GOLDEN-100 G2: WhatsApp payment-rejected message
+            // (fire-and-forget; phone on record only).
+            try {
+                User.findOne({ username: proof.username }).select('username phone')
+                    .then((u) => {
+                        if (u) require('../services/whatsappService').notifyUserWhatsApp(u, 'payment_rejected', { amount: proof.amount });
+                    })
+                    .catch(() => { /* notifications never fail a review */ });
+            } catch (_) { /* notifications never fail a review */ }
             return res.json({ success: true, message: 'Payment rejected.' });
         }
     } catch (e) {
@@ -685,7 +715,9 @@ async function updateConfig(req, res) {
         systemPrompt,
         currentModel,
         liveInstructions,
-        onlineTool
+        onlineTool,
+        // GOLDEN-100 G2: WhatsApp message templates (admin panel form).
+        whatsappTemplates
     } = req.body;
 
     // v91 (BugHunter backend F21): reject non-finite numbers up front —
@@ -783,6 +815,21 @@ async function updateConfig(req, res) {
                 if (p && p !== 'api' && p !== 'admin') next.customPath = p;
             }
             set.onlineTool = next;
+        }
+
+        // GOLDEN-100 G2: WhatsApp templates — per-key merge, 1000-char
+        // cap each; empty string restores the built-in default.
+        if (whatsappTemplates !== undefined && whatsappTemplates !== null && typeof whatsappTemplates === 'object') {
+            const { TEMPLATE_KEYS } = require('../services/whatsappService');
+            const prev = (conf.whatsappTemplates && typeof conf.whatsappTemplates.toObject === 'function')
+                ? conf.whatsappTemplates.toObject() : (conf.whatsappTemplates || {});
+            const next = { ...prev };
+            for (const key of TEMPLATE_KEYS) {
+                if (whatsappTemplates[key] !== undefined) {
+                    next[key] = String(whatsappTemplates[key]).slice(0, 1000);
+                }
+            }
+            set.whatsappTemplates = next;
         }
 
         // Targeted $set — no whole-doc save (DB P1-13 revalidation hazard).

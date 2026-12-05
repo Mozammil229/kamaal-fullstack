@@ -65,7 +65,19 @@ const AppConfigSchema = new mongoose.Schema({
     // R2 (2026-12-05) — credit transfer limits, admin-editable. Only the
     // transferable (purchased) balance can move; promo credits never transfer.
     transferMaxPerTx: { type: Number, default: 50 },
-    transferDailyCap: { type: Number, default: 100 }
+    transferDailyCap: { type: Number, default: 100 },
+    // GOLDEN-100 G2 (2026-12-05) — WhatsApp message templates, admin-
+    // editable (panel form). Empty string = built-in default in
+    // src/services/whatsappService.js. Placeholders: {username}
+    // {credits} {amount} {otp}. Texts only — no secrets ever live here.
+    whatsappTemplates: {
+        otp: { type: String, default: '' },
+        welcome: { type: String, default: '' },
+        payment_approved: { type: String, default: '' },
+        payment_rejected: { type: String, default: '' },
+        referral_reward: { type: String, default: '' },
+        credits_received: { type: String, default: '' }
+    }
 });
 
 module.exports = mongoose.models.AppConfig || mongoose.model('AppConfig', AppConfigSchema);

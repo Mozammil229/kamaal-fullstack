@@ -300,6 +300,12 @@ async function applyReferralFor({ code, user, kamalId }) {
         ]);
     } catch (_) { /* telemetry only; credits already granted */ }
 
+    // GOLDEN-100 G2: WhatsApp referral-reward message to the referrer
+    // (fire-and-forget; phone on record only; grants already landed).
+    try {
+        require('../services/whatsappService').notifyUserWhatsApp(referrer, 'referral_reward', { credits: referrerReward });
+    } catch (_) { /* notifications never fail a referral */ }
+
     return {
         ok: true,
         status: 200,

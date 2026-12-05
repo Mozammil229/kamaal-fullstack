@@ -93,6 +93,9 @@ async function getAppConfig(req, res) {
             featureFlags: conf.featureFlags,
             whiteLabel: conf.whiteLabel,
             onlineTool: conf.onlineTool,
+            // GOLDEN-100 G2: WhatsApp templates (message texts only, no
+            // secrets) — the admin panel loads its form from here.
+            whatsappTemplates: conf.whatsappTemplates || {},
             serverTime: Date.now()
         });
     } catch (e) {

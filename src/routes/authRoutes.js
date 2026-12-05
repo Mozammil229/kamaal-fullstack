@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const authController = require('../controllers/authController');
+const passwordResetController = require('../controllers/passwordResetController');
 const { authenticateUser } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 
@@ -49,6 +50,23 @@ router.post('/login', loginRateLimit, loginUserRateLimit, authController.login);
 // server-side, find-or-creates by verified email, same session shape as
 // password login. Same per-IP throttle as /login.
 router.post('/google', loginRateLimit, authController.googleLogin);
+// GOLDEN-100 G2 (2026-12-05) — WhatsApp OTP password reset throttles.
+// Request: per-IP 20/10min (stops bulk abuse) AND per-phone 3/10min
+// (stops WhatsApp spam against one number — the real guard). Verify:
+// per-IP 30/min AND per-phone 10/10min, on top of the per-code 5-attempt
+// cap in the controller. Shared rateLimit, so 429s carry Retry-After.
+const resetPhoneKey = (prefix) => (req) => {
+    const digits = String(req.body?.phone || '').replace(/\D/g, '');
+    return digits ? `${prefix}:${digits}` : null;
+};
+const resetRequestIpLimit = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, message: 'Too many reset requests. Try again later.' });
+const resetRequestPhoneLimit = rateLimit({ windowMs: 10 * 60 * 1000, max: 3, keyFn: resetPhoneKey('reset-req-phone'), message: 'Too many reset requests for this number. Try again later.' });
+const resetVerifyIpLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many attempts. Try again in a minute.' });
+const resetVerifyPhoneLimit = rateLimit({ windowMs: 10 * 60 * 1000, max: 10, keyFn: resetPhoneKey('reset-verify-phone'), message: 'Too many attempts for this number. Try again later.' });
+
+router.post('/password-reset/request', resetRequestIpLimit, resetRequestPhoneLimit, passwordResetController.requestReset);
+router.post('/password-reset/verify', resetVerifyIpLimit, resetVerifyPhoneLimit, passwordResetController.verifyReset);
+
 // v91 (BugHunter frontback F7): the app never called logout — the token
 // stayed valid after the user "logged out". The app now calls this on logout.
 router.post('/logout', authenticateUser, authController.userLogout);

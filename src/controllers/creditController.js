@@ -252,6 +252,13 @@ async function transferCredits(req, res) {
             return serverError(res, creditErr);
         }
 
+        // GOLDEN-100 G2: WhatsApp credits-received message to the
+        // receiver (fire-and-forget; phone on record only). Money has
+        // already moved — this hook never alters transfer logic.
+        try {
+            require('../services/whatsappService').notifyUserWhatsApp(receiver, 'credits_received', { credits: amt });
+        } catch (_) { /* notifications never fail a transfer */ }
+
         const fresh = deducted.user;
         return res.json({
             success: true,

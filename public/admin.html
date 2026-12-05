@@ -676,13 +676,57 @@
                             <div class="text-[11px] text-gray-400">Total Credits Transferred</div>
                             <div id="ovTotalTransferred" class="text-lg font-black text-white">—</div>
                         </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Password Resets (24h / Total)</div>
+                            <div id="ovPasswordResets" class="text-lg font-black text-white">—</div>
+                        </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Resets Completed (24h)</div>
+                            <div id="ovPasswordResetsDone" class="text-lg font-black text-white">—</div>
+                        </div>
                     </div>
+                    <p class="text-[11px] text-gray-500 mb-3">Password reset via WhatsApp OTP: set <span class="text-gray-300">WHATSAPP_OTP_WEBHOOK_URL</span> in Vercel env (Baileys bot endpoint) to enable — contract in backend README. Counts only; codes are never stored or shown.</p>
                     <div class="text-[11px] text-gray-400 mb-1">Top Referrers</div>
                     <div id="ovTopReferrers" class="text-xs text-gray-300 space-y-1 mb-3">—</div>
                     <div class="text-[11px] text-gray-400 mb-1">Recent Referrals</div>
                     <div id="ovRecentReferrals" class="text-xs text-gray-300 space-y-1 mb-3">—</div>
                     <div class="text-[11px] text-gray-400 mb-1">Recent Transfers</div>
                     <div id="ovRecentTransfers" class="text-xs text-gray-300 space-y-1">—</div>
+                </div>
+
+                <!-- 💬 WhatsApp Message Templates (GOLDEN-100 G2, 2026-12-05) -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-green-500">
+                    <div class="mb-3">
+                        <h3 class="text-base font-black text-green-400">WHATSAPP MESSAGE TEMPLATES</h3>
+                        <p class="text-xs text-gray-400">Custom messages sent FREE via the Baileys bot (WHATSAPP_OTP_WEBHOOK_URL). Placeholders: <span class="text-gray-200">{username}</span> <span class="text-gray-200">{credits}</span> <span class="text-gray-200">{amount}</span> <span class="text-gray-200">{otp}</span>. Empty = built-in default. Only users with a phone on record receive these.</p>
+                    </div>
+                    <form id="whatsappTemplatesForm" class="space-y-3">
+                        <div class="bg-green-900/20 border border-green-700/50 rounded-xl p-3">
+                            <label class="text-[11px] text-green-300 block mb-1 font-bold">🔐 OTP — Password Reset Code (sab se ahem)</label>
+                            <textarea id="waTplOtp" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Assalam-o-Alaikum {username}! Your KAMAAL password reset code is {otp}. Ye code 10 minute mein expire ho jayega. Kisi ke saath share na karein."></textarea>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Welcome (new registration)</label>
+                            <textarea id="waTplWelcome" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Assalam-o-Alaikum {username}! KAMAAL mein khush amdeed..."></textarea>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Payment Approved (credits added)</label>
+                            <textarea id="waTplPaymentApproved" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Mubarak ho {username}! Payment PKR {amount} approve, {credits} credits add..."></textarea>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Payment Rejected</label>
+                            <textarea id="waTplPaymentRejected" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Assalam-o-Alaikum {username}, payment PKR {amount} approve nahi ho saki..."></textarea>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Referral Reward (referrer ko)</label>
+                            <textarea id="waTplReferralReward" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Mubarak ho {username}! Referral se {credits} credits mile..."></textarea>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Credits Received (transfer in)</label>
+                            <textarea id="waTplCreditsReceived" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Assalam-o-Alaikum {username}! Aap ko {credits} credits receive hue..."></textarea>
+                        </div>
+                        <button type="submit" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-green-300 font-bold transition">💾 Save Templates</button>
+                    </form>
                 </div>
 
                 <!-- 🤖 AI System Prompt & Model Engine -->
@@ -1447,6 +1491,11 @@
                     document.getElementById('statVipUsers').innerText = t.vipUsers;
                     document.getElementById('statPendingPayments').innerText = t.pendingPayments;
                     document.getElementById('statPatches').innerText = t.totalPatches;
+                    // GOLDEN-100 G2: password-reset counts (telemetry).
+                    const prEl = document.getElementById('ovPasswordResets');
+                    if (prEl) prEl.innerText = `${t.passwordResetRequests24h ?? 0} / ${t.passwordResetRequestsTotal ?? 0}`;
+                    const prdEl = document.getElementById('ovPasswordResetsDone');
+                    if (prdEl) prdEl.innerText = t.passwordResetCompleted24h ?? 0;
                     
                     const isOnline = t.dbStatus && t.dbStatus.includes('ONLINE');
                     document.getElementById('statDbDot').className = `w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`;
@@ -2027,6 +2076,17 @@
                         if (data.onlineTool.theme) document.getElementById('otTheme').value = data.onlineTool.theme;
                         if (data.onlineTool.customPath) document.getElementById('otCustomPath').value = data.onlineTool.customPath;
                     }
+                    // GOLDEN-100 G2: WhatsApp templates form values.
+                    if (data.whatsappTemplates) {
+                        const wt = data.whatsappTemplates;
+                        const setTpl = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.value = v || ''; };
+                        setTpl('waTplOtp', wt.otp);
+                        setTpl('waTplWelcome', wt.welcome);
+                        setTpl('waTplPaymentApproved', wt.payment_approved);
+                        setTpl('waTplPaymentRejected', wt.payment_rejected);
+                        setTpl('waTplReferralReward', wt.referral_reward);
+                        setTpl('waTplCreditsReceived', wt.credits_received);
+                    }
                 }
 
                 const aiRes = await fetch('/api/ai/system-prompt');
@@ -2038,6 +2098,35 @@
                 }
             } catch (_) {}
         }
+
+        // GOLDEN-100 G2: WhatsApp templates save (empty = built-in default).
+        document.getElementById('whatsappTemplatesForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetch('/api/admin/config/update', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({
+                        whatsappTemplates: {
+                            otp: document.getElementById('waTplOtp').value,
+                            welcome: document.getElementById('waTplWelcome').value,
+                            payment_approved: document.getElementById('waTplPaymentApproved').value,
+                            payment_rejected: document.getElementById('waTplPaymentRejected').value,
+                            referral_reward: document.getElementById('waTplReferralReward').value,
+                            credits_received: document.getElementById('waTplCreditsReceived').value
+                        }
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    alert("✅ WhatsApp templates saved.");
+                } else {
+                    alert(data.error || 'Failed to save WhatsApp templates');
+                }
+            } catch (err) {
+                alert(err.message);
+            }
+        });
 
         // Broadcast Handler
         document.getElementById('broadcastForm').addEventListener('submit', async (e) => {
