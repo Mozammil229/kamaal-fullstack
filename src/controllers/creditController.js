@@ -152,16 +152,21 @@ async function transferCredits(req, res) {
 
     try {
         // Admin-configurable limits (sane defaults when config is absent).
+        // F-4 (2026-12-05): an explicit 0 now DISABLES transfers (admin
+        // kill-switch) instead of silently falling back to the default.
         let maxPerTx = 50;
         let dailyCap = 100;
         try {
             const { getActiveConfig } = require('./configController');
             const conf = await getActiveConfig();
             const m = Number(conf?.transferMaxPerTx);
-            if (Number.isFinite(m) && m >= 1) maxPerTx = Math.floor(m);
+            if (Number.isFinite(m) && m >= 0) maxPerTx = Math.floor(m);
             const d = Number(conf?.transferDailyCap);
-            if (Number.isFinite(d) && d >= 1) dailyCap = Math.floor(d);
+            if (Number.isFinite(d) && d >= 0) dailyCap = Math.floor(d);
         } catch (_) { /* defaults stand */ }
+        if (maxPerTx === 0 || dailyCap === 0) {
+            return res.status(403).json({ success: false, error: 'Credit transfers are currently disabled by the admin.' });
+        }
         if (amt > maxPerTx) {
             return res.status(400).json({ success: false, error: `Ek transfer mein zyada se zyada ${maxPerTx} credits bhej sakte ho.` });
         }
@@ -204,6 +209,9 @@ async function transferCredits(req, res) {
 
         // Deduct sender first (atomic balance guard inside modifyCredits;
         // promoFirst:false so the promo subset is untouched by transfers).
+        // F-2 fix (2026-12-05): requireTransferable makes the purchased-
+        // subset check atomic inside the deduct — the pre-read check above
+        // stays as the friendly 402, this guard closes the race.
         let deducted;
         try {
             deducted = await modifyCredits({
@@ -212,7 +220,8 @@ async function transferCredits(req, res) {
                 type: 'transfer_out',
                 description: `Sent ${amt} credit${amt === 1 ? '' : 's'} to @${receiver.username}`,
                 adminUser: 'transfer-system',
-                promoFirst: false
+                promoFirst: false,
+                requireTransferable: true
             });
         } catch (e) {
             if (String(e.message || '').includes('Insufficient credits')) {

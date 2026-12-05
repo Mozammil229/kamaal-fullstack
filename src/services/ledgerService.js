@@ -5,7 +5,7 @@ const { computeSocialTag } = require('./socialTagService');
 /**
  * Concurrency-Safe Credit Modification with Persistent Ledger Logging
  */
-async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst }) {
+async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst, requireTransferable }) {
     if (!username) throw new Error('Username required for credit modification.');
     const delta = Number(amount);
     if (isNaN(delta) || delta === 0) throw new Error('Valid non-zero amount required.');
@@ -14,6 +14,22 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
     const filter = { username };
     if (delta < 0) {
         filter.credits = { $gte: Math.abs(delta) };
+        // F-2 fix (2026-12-05): transfers must fit inside the PURCHASED
+        // (transferable) subset — credits minus promoCredits — ATOMICALLY.
+        // The old path checked the subset on a stale read, so two
+        // concurrent transfers could each pass and together eat into the
+        // promo subset (total never went negative, subset invariant broke).
+        // The $expr guard makes the subset check part of the same atomic
+        // update: the loser of a race matches no document and throws
+        // 'Insufficient credits' below.
+        if (requireTransferable === true) {
+            filter.$expr = {
+                $gte: [
+                    { $subtract: ['$credits', { $ifNull: ['$promoCredits', 0] }] },
+                    Math.abs(delta)
+                ]
+            };
+        }
     }
 
     // PHASE E: positive deltas also grow lifetime-earned (drives TAG badges).

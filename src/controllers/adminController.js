@@ -9,6 +9,7 @@ const Transaction = require('../models/Transaction');
 const ChatMessage = require('../models/ChatMessage');
 const SupportMessage = require('../models/SupportMessage');
 const AppConfig = require('../models/AppConfig');
+const Referral = require('../models/Referral');
 const { revokeToken, timingSafeSecretEqual } = require('../middleware/auth');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const { ADMIN_COOKIE, CSRF_COOKIE, setCookie, clearCookie, parseCookies } = require('../utils/pwaCookies');
@@ -702,14 +703,26 @@ async function updateConfig(req, res) {
         }
     }
     // R1/R2 (2026-12-05): same finite-number guard for the new economy knobs.
+    // F-4 fix (2026-12-05): sane UPPER bounds enforced server-side (a typo
+    // like 99999999 must not become a live reward rate). 0 is meaningful:
+    // referral bonus/reward 0 = no grant; referralMaxPerDayPerReferrer 0 =
+    // no daily cap; transfer caps 0 = transfers disabled (kill-switch).
+    const ECONOMY_BOUNDS = {
+        referralNewUserBonus: 1000,
+        referralReferrerReward: 1000,
+        referralMultiplier: 10,
+        referralMaxPerDayPerReferrer: 10000,
+        transferMaxPerTx: 100000,
+        transferDailyCap: 1000000
+    };
     for (const [field, value] of Object.entries({
         referralNewUserBonus, referralReferrerReward, referralMultiplier,
         referralMaxPerDayPerReferrer, transferMaxPerTx, transferDailyCap
     })) {
         if (value !== undefined) {
             const n = Number(value);
-            if (!Number.isFinite(n) || n < 0) {
-                return res.status(400).json({ success: false, error: `${field} must be a finite number >= 0.` });
+            if (!Number.isFinite(n) || n < 0 || n > ECONOMY_BOUNDS[field]) {
+                return res.status(400).json({ success: false, error: `${field} must be a finite number between 0 and ${ECONOMY_BOUNDS[field]}.` });
             }
         }
     }
@@ -782,6 +795,124 @@ async function updateConfig(req, res) {
     }
 }
 
+// ADMIN ECONOMY OVERVIEWS (2026-12-05) — referral + transfer visibility
+// for the admin panel. Read-only aggregates over the existing Referral
+// rows and Transaction ledger (transfer_out rows). Admin-only via
+// requireAdminAuth on the router. No balances are exposed beyond the
+// usernames/amounts already visible in the transactions view.
+
+// GET /api/admin/referral/overview — totals, top referrers, recent events.
+async function getReferralOverview(req, res) {
+    await connectToDatabase();
+    try {
+        const [totals] = await Referral.aggregate([
+            { $match: { status: 'applied' } },
+            {
+                $group: {
+                    _id: null,
+                    totalReferrals: { $sum: 1 },
+                    // Split fields on R1+ rows; legacy rows carry only
+                    // creditsAwarded (total of both sides).
+                    newUserCredits: { $sum: { $ifNull: ['$referredCredits', 0] } },
+                    referrerCredits: { $sum: { $ifNull: ['$referrerCredits', 0] } },
+                    totalCreditsAwarded: { $sum: { $ifNull: ['$creditsAwarded', 0] } }
+                }
+            }
+        ]);
+        const topReferrers = await Referral.aggregate([
+            { $match: { status: 'applied' } },
+            {
+                $group: {
+                    _id: '$referrerUsername',
+                    referrals: { $sum: 1 },
+                    creditsEarned: {
+                        $sum: {
+                            $cond: [
+                                { $ne: ['$referrerCredits', null] },
+                                '$referrerCredits',
+                                { $floor: { $divide: [{ $ifNull: ['$creditsAwarded', 0] }, 2] } }
+                            ]
+                        }
+                    }
+                }
+            },
+            { $sort: { referrals: -1, creditsEarned: -1 } },
+            { $limit: 10 }
+        ]);
+        const recent = await Referral.find({ status: 'applied' })
+            .sort({ createdAt: -1 })
+            .limit(20)
+            .select('referrerUsername referredUsername creditsAwarded referrerCredits referredCredits createdAt')
+            .lean();
+        return res.json({
+            success: true,
+            overview: {
+                totalReferrals: totals?.totalReferrals || 0,
+                newUserCreditsGranted: totals?.newUserCredits || 0,
+                referrerCreditsGranted: totals?.referrerCredits || 0,
+                totalCreditsGranted: totals?.totalCreditsAwarded || 0,
+                topReferrers: topReferrers.map((t) => ({
+                    username: t._id || '',
+                    referrals: t.referrals,
+                    creditsEarned: t.creditsEarned
+                })),
+                recent: recent.map((r) => ({
+                    referrerUsername: r.referrerUsername || '',
+                    referredUsername: r.referredUsername || '',
+                    referrerCredits: r.referrerCredits != null ? r.referrerCredits : Math.floor((Number(r.creditsAwarded) || 0) / 2),
+                    referredCredits: r.referredCredits != null ? r.referredCredits : Math.ceil((Number(r.creditsAwarded) || 0) / 2),
+                    createdAt: r.createdAt
+                }))
+            }
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
+// GET /api/admin/transfers/overview — totals + recent transfers.
+// transfer_out ledger rows are the source (one per successful send);
+// the receiver username is parsed from the ledger description
+// ("Sent N credits to @username") written by transferCredits.
+async function getTransfersOverview(req, res) {
+    await connectToDatabase();
+    try {
+        const [totals] = await Transaction.aggregate([
+            { $match: { type: 'transfer_out' } },
+            {
+                $group: {
+                    _id: null,
+                    totalTransfers: { $sum: 1 },
+                    totalTransferred: { $sum: { $abs: '$creditsChange' } }
+                }
+            }
+        ]);
+        const recent = await Transaction.find({ type: 'transfer_out' })
+            .sort({ createdAt: -1 })
+            .limit(20)
+            .select('username creditsChange description createdAt')
+            .lean();
+        return res.json({
+            success: true,
+            overview: {
+                totalTransfers: totals?.totalTransfers || 0,
+                totalTransferred: totals?.totalTransferred || 0,
+                recent: recent.map((t) => {
+                    const m = /to @([A-Za-z0-9_.-]+)/.exec(String(t.description || ''));
+                    return {
+                        fromUsername: t.username || '',
+                        toUsername: m ? m[1] : '',
+                        amount: Math.abs(Number(t.creditsChange) || 0),
+                        createdAt: t.createdAt
+                    };
+                })
+            }
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 module.exports = {
     adminLogin,
     adminLogout,
@@ -798,5 +929,7 @@ module.exports = {
     listKeys,
     createKeys,
     updateConfig,
+    getReferralOverview,
+    getTransfersOverview,
     USER_LIST_FIELDS
 };

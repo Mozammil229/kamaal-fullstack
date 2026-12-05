@@ -632,12 +632,12 @@
                                 <input type="number" id="referralMaxPerDayPerReferrer" value="20" min="0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                             <div>
-                                <label class="text-[11px] text-gray-400 block mb-1">Transfer: Max Per Transaction</label>
-                                <input type="number" id="transferMaxPerTx" value="50" min="1" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <label class="text-[11px] text-gray-400 block mb-1">Transfer: Max Per Transaction (0 = transfers OFF)</label>
+                                <input type="number" id="transferMaxPerTx" value="50" min="0" max="100000" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                             <div>
-                                <label class="text-[11px] text-gray-400 block mb-1">Transfer: Daily Cap Per User</label>
-                                <input type="number" id="transferDailyCap" value="100" min="1" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <label class="text-[11px] text-gray-400 block mb-1">Transfer: Daily Cap Per User (0 = transfers OFF)</label>
+                                <input type="number" id="transferDailyCap" value="100" min="0" max="1000000" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                         </div>
                         <div>
@@ -648,6 +648,41 @@
                             SAVE ECONOMY DEFAULTS
                         </button>
                     </form>
+                </div>
+
+                <!-- 👥 Referral & Transfer Overview (2026-12-05) -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-emerald-500">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h3 class="text-base font-black text-emerald-400">REFERRAL & TRANSFER OVERVIEW</h3>
+                            <p class="text-xs text-gray-400">Live referral economy + credit transfer activity (read-only).</p>
+                        </div>
+                        <button onclick="fetchEconomyOverviews()" class="glass-card hover:bg-gray-800 px-3 py-2 rounded-xl text-xs text-gray-300 font-bold transition">↻ Refresh</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3 mb-3">
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Total Referrals</div>
+                            <div id="ovTotalReferrals" class="text-lg font-black text-white">—</div>
+                        </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Referral Credits Granted (new + referrer)</div>
+                            <div id="ovReferralCredits" class="text-lg font-black text-white">—</div>
+                        </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Total Transfers</div>
+                            <div id="ovTotalTransfers" class="text-lg font-black text-white">—</div>
+                        </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Total Credits Transferred</div>
+                            <div id="ovTotalTransferred" class="text-lg font-black text-white">—</div>
+                        </div>
+                    </div>
+                    <div class="text-[11px] text-gray-400 mb-1">Top Referrers</div>
+                    <div id="ovTopReferrers" class="text-xs text-gray-300 space-y-1 mb-3">—</div>
+                    <div class="text-[11px] text-gray-400 mb-1">Recent Referrals</div>
+                    <div id="ovRecentReferrals" class="text-xs text-gray-300 space-y-1 mb-3">—</div>
+                    <div class="text-[11px] text-gray-400 mb-1">Recent Transfers</div>
+                    <div id="ovRecentTransfers" class="text-xs text-gray-300 space-y-1">—</div>
                 </div>
 
                 <!-- 🤖 AI System Prompt & Model Engine -->
@@ -1344,7 +1379,7 @@
             if (tabId === 'paymentsTab') loadPayments();
             if (tabId === 'keysTab') loadKeysVault();
             if (tabId === 'apiKeysTab') loadApiKeys();
-            if (tabId === 'remoteTab') loadRemoteConfig();
+            if (tabId === 'remoteTab') { loadRemoteConfig(); fetchEconomyOverviews(); }
             if (tabId === 'crashReportsTab') loadCrashReports();
         }
 
@@ -1358,6 +1393,41 @@
                 fetchTelemetry();
                 fetchUsers(true);
             }, 30000);
+        }
+
+        // Referral & transfer overviews (2026-12-05) — admin-authenticated.
+        async function fetchEconomyOverviews() {
+            const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const when = (d) => { try { return new Date(d).toLocaleString(); } catch (_) { return ''; } };
+            try {
+                const res = await fetch('/api/admin/referral/overview', { headers: getAuthHeaders() });
+                if (res.status === 401) { logoutAdmin(); return; }
+                const data = await res.json();
+                if (data.success && data.overview) {
+                    const o = data.overview;
+                    document.getElementById('ovTotalReferrals').innerText = o.totalReferrals;
+                    document.getElementById('ovReferralCredits').innerText = `${o.totalCreditsGranted} (${o.newUserCreditsGranted} + ${o.referrerCreditsGranted})`;
+                    document.getElementById('ovTopReferrers').innerHTML = o.topReferrers.length
+                        ? o.topReferrers.map((t) => `<div>@${esc(t.username)} — ${t.referrals} referrals · ${t.creditsEarned} credits earned</div>`).join('')
+                        : 'No referrals yet.';
+                    document.getElementById('ovRecentReferrals').innerHTML = o.recent.length
+                        ? o.recent.map((r) => `<div>@${esc(r.referredUsername)} joined via @${esc(r.referrerUsername)} (+${r.referredCredits}/+${r.referrerCredits}) · ${esc(when(r.createdAt))}</div>`).join('')
+                        : 'No referral events yet.';
+                }
+            } catch (_) {}
+            try {
+                const res = await fetch('/api/admin/transfers/overview', { headers: getAuthHeaders() });
+                if (res.status === 401) { logoutAdmin(); return; }
+                const data = await res.json();
+                if (data.success && data.overview) {
+                    const o = data.overview;
+                    document.getElementById('ovTotalTransfers').innerText = o.totalTransfers;
+                    document.getElementById('ovTotalTransferred').innerText = o.totalTransferred;
+                    document.getElementById('ovRecentTransfers').innerHTML = o.recent.length
+                        ? o.recent.map((t) => `<div>@${esc(t.fromUsername)} → @${esc(t.toUsername)} · ${t.amount} credits · ${esc(when(t.createdAt))}</div>`).join('')
+                        : 'No transfers yet.';
+                }
+            } catch (_) {}
         }
 
         async function fetchTelemetry() {

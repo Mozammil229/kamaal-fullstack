@@ -52,6 +52,9 @@ router.post('/apikeys/kamaal-key/revoke', apikeyAdminController.revokeKamaalKey)
 router.get('/apikeys/encryption-key/status', apikeyAdminController.getEncryptionKeyStatus);
 router.post('/apikeys/encryption-key', apikeyAdminController.setEncryptionKey);
 router.post('/config/update', adminController.updateConfig);
+// ADMIN ECONOMY OVERVIEWS (2026-12-05): referral + transfer visibility.
+router.get('/referral/overview', adminController.getReferralOverview);
+router.get('/transfers/overview', adminController.getTransfersOverview);
 router.get('/crash-reports', crashReportController.listCrashReports);
 router.delete('/crash-reports/:id', crashReportController.deleteCrashReport);
 router.delete('/crash-reports', crashReportController.clearCrashReports);
