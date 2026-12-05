@@ -7,6 +7,7 @@ const gemini = require('../services/geminiService');
 const { generateAIReply } = require('../services/aiProviderChain');
 const { modifyCredits } = require('../services/ledgerService');
 const { connectToDatabase } = require('../config/db');
+const { appendIdentity } = require('../services/kamaalIdentity');
 
 // PUBLIC Kamaal API — Kamaal API track (2026-11-05).
 // POST /api/v1/chat — usable from outside the app with a kml_ API key.
@@ -131,7 +132,8 @@ async function chat(req, res) {
     try {
         conf = await AppConfig.findOne({ key: 'global_config' }).lean();
     } catch (_) { /* default prompt below */ }
-    const effectivePrompt = conf?.systemPrompt || 'You are Kammal AI, video optimization specialist.';
+    // Phase 0 (2026-12-05): locked identity code-appended — admin config can never strip it.
+    const effectivePrompt = appendIdentity(conf?.systemPrompt || 'You are Kammal AI, video optimization specialist.');
 
     try {
         let reply;

@@ -8,6 +8,7 @@ const personaPrompts = require('../personas/personaPrompts');
 const memoryService = require('../services/memoryService');
 const memoryCrypto = require('../services/memoryCrypto');
 const { connectToDatabase } = require('../config/db');
+const { appendIdentity } = require('../services/kamaalIdentity');
 
 // PRO PERSONAS (user order 2026-10-20): the prompts live ONLY on the
 // server (src/personas/personaPrompts.js, verbatim user-supplied texts).
@@ -62,7 +63,7 @@ async function chat(req, res) {
     // enter the structured branch below; their path is unchanged.
     const isStructured = req.body?.structured === true || req.body?.structured === 'true';
 
-    let effectivePrompt = conf?.systemPrompt || 'You are Kammal AI, video optimization specialist.';
+    let effectivePrompt = conf?.systemPrompt || 'You are Kammal AI, video optimization specialist. Main Kamaal Application ka AI assistant hoon. Kamaal Application ke developer aur creator Mozammil hain.';
     // ROUND 2 (2026-10-21): BYOK fully retired — User.customGeminiKey is no
     // longer read or honored anywhere. Chat always uses the shared provider
     // chain (Groq -> Gemini pool -> OpenRouter). The schema field stays in
@@ -159,6 +160,12 @@ async function chat(req, res) {
             });
         }
     }
+
+    // Phase 0 (2026-12-05): locked Kamaal identity code-appended AFTER
+    // persona/custom/memory assembly — admin AppConfig.systemPrompt and
+    // user customPrompt can never strip it. Structured path excluded:
+    // its instruction is a machine contract (JSON), not a persona.
+    if (!isStructured) effectivePrompt = appendIdentity(effectivePrompt);
 
     const modelToUse = conf?.currentModel || 'gemini-3.6-flash';
     const t0 = Date.now();

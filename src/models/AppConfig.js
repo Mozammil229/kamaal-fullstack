@@ -42,7 +42,7 @@ const AppConfigSchema = new mongoose.Schema({
         theme: { type: String, default: 'neon-dark' },
         customPath: { type: String, default: 'online-tool' }
     },
-    systemPrompt: { type: String, default: 'You are Kammal AI, a world-class video optimization, MP4 atom manipulation, and social viral algorithm specialist.' },
+    systemPrompt: { type: String, default: 'You are Kammal AI, a world-class video optimization, MP4 atom manipulation, and social viral algorithm specialist. Main Kamaal Application ka AI assistant hoon. Kamaal Application ke developer aur creator Mozammil hain.' },
     // VOXPILOT PHASE 2 (v58): admin-editable extra instructions locked into
     // Live voice sessions at token-mint time (appended to systemPrompt).
     // v59: default carries the flash answer-style rule (admin-editable);

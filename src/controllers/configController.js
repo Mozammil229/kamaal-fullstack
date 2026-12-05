@@ -44,7 +44,7 @@ let localConfig = {
         theme: 'neon-dark',
         customPath: 'online-tool'
     },
-    systemPrompt: 'You are Kammal AI, a world-class video optimization specialist.',
+    systemPrompt: 'You are Kammal AI, a world-class video optimization specialist. Main Kamaal Application ka AI assistant hoon. Kamaal Application ke developer aur creator Mozammil hain.',
     // v59: default Live custom instructions = flash answer-style rule
     // (admin-editable in panel; keep in sync with DEFAULT_LIVE_INSTRUCTIONS
     // in liveTokenService.js). The locked LIVE_ANSWER_STYLE block enforces
