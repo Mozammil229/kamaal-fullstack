@@ -50,7 +50,7 @@ const engineRoutes = require('./routes/engineRoutes');
 const tiktokRoutes = require('./routes/tiktokRoutes');
 const authController = require('./controllers/authController');
 const { authenticateUser } = require('./middleware/auth');
-const { loginRateLimit } = require('./routes/authRoutes');
+const { loginRateLimit, registerRateLimit, loginUserRateLimit } = require('./routes/authRoutes');
 
 const app = express();
 
@@ -191,9 +191,13 @@ app.use('/api/pwa/auth', pwaAuthRoutes);
 // router.use(authenticateUser) would 401 them before the handlers ever run
 // (same trap as the 4D pwaAuth mount above; the 4E mount check only asserted
 // NOT-404, so it could not see the shadowing).
-app.post('/api/register', authController.register);
+// STAGE B FIX (2026-12-05): the /api/register alias had NO rate limiter —
+// mass account creation via the alias bypassed the 5/min throttle on
+// /api/auth/register. Same limiter instance, same bucket.
+app.post('/api/register', registerRateLimit, authController.register);
 // BH-2 FIX: the /api/login alias gets the same rate limiter as /api/auth/login.
-app.post('/api/login', loginRateLimit, authController.login);
+// STAGE B: + the per-identifier 5/min limiter, same as /api/auth/login.
+app.post('/api/login', loginRateLimit, loginUserRateLimit, authController.login);
 app.use('/api', socialRoutes);
 // PHASE E — serve uploaded social media (server-randomized filenames only).
 app.use('/uploads', express.static(path.join(__dirname, '..', 'public', 'uploads')));

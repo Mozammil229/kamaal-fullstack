@@ -28,8 +28,23 @@ function loginRateLimit(req, res, next) {
     next();
 }
 
+// STAGE B (2026-12-05): per-identifier login throttle — the legacy login
+// had only the 10/min per-IP bucket, so a distributed guess against ONE
+// account was unbounded per-account. Mirrors the pwaAuth 5/min per-user
+// limiter (shared rateLimit, so 429s carry Retry-After). Keyed on the
+// normalized identifier (username/email/phone) when present.
+const loginUserRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 5,
+    keyFn: (req) => {
+        const id = String(req.body?.email || req.body?.username || req.body?.phone || '').trim().toLowerCase();
+        return id ? `login-user:${id}` : null;
+    },
+    message: 'Too many login attempts for this account. Try again in a minute.'
+});
+
 router.post('/register', registerRateLimit, authController.register);
-router.post('/login', loginRateLimit, authController.login);
+router.post('/login', loginRateLimit, loginUserRateLimit, authController.login);
 // ANTIGRAVITY LOGIN (2026-12-02): Google Sign-In — verifies the ID token
 // server-side, find-or-creates by verified email, same session shape as
 // password login. Same per-IP throttle as /login.
@@ -46,3 +61,7 @@ router.get('/verify', authenticateUser, authController.verify);
 
 module.exports = router;
 module.exports.loginRateLimit = loginRateLimit;
+// STAGE B (2026-12-05): exported so the /api/register alias in app.js gets
+// the same 5/min per-IP throttle as /api/auth/register (it had none).
+module.exports.registerRateLimit = registerRateLimit;
+module.exports.loginUserRateLimit = loginUserRateLimit;

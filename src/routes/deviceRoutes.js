@@ -1,10 +1,27 @@
 const express = require('express');
 const router = express.Router();
 const deviceController = require('../controllers/deviceController');
+const { rateLimit } = require('../middleware/rateLimit');
+
+// STAGE B (2026-12-05): both device endpoints were unthrottled. Register
+// is an unauthenticated upsert and resolve returns the bound username for
+// a deviceHash — per-IP buckets stop hash-probing / write-flood loops
+// (shared rateLimit, so 429s carry Retry-After). Honest clients call
+// register once per install/login and resolve once per reinstall.
+const deviceRegisterRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    message: 'Too many device registrations. Try again in a minute.'
+});
+const deviceResolveRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    message: 'Too many device lookups. Try again in a minute.'
+});
 
 // PHASE B — Kamal ID device identity. Mounted at /api/device in app.js
 // (matches the existing /api/* convention — no /v1 prefix).
-router.post('/register', deviceController.registerDevice);
-router.post('/resolve', deviceController.resolveDevice);
+router.post('/register', deviceRegisterRateLimit, deviceController.registerDevice);
+router.post('/resolve', deviceResolveRateLimit, deviceController.resolveDevice);
 
 module.exports = router;
