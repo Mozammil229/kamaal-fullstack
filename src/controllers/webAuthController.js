@@ -34,6 +34,12 @@ const DefaultAppUser = require('../models/User');
 
 const WEB_TOKEN_TTL = '7d';
 const GENERIC_LOGIN_ERROR = 'Invalid email or password.';
+// GOLDEN-100 #39 (2026-12-05): timing-oracle guard — same precomputed
+// cost-10 dummy hash as authController (throwaway plaintext, not a
+// credential). Kept local: web auth is deliberately separate from app
+// auth. A login for a missing/disabled user must pay the same bcrypt
+// cost as a real password check.
+const DUMMY_PASSWORD_HASH = '$2a$10$S/IZSXzAATqzUDPBRLDGN.HIgPQRaH2RNGE9OoslVRohzWQ8pcX8u';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIN_PASSWORD_LEN = 8;
 
@@ -163,7 +169,13 @@ function createWebAuthHandlers(deps = {}) {
                 return res.status(401).json({ success: false, error: GENERIC_LOGIN_ERROR, errorCode: 'INVALID_CREDENTIALS' });
             }
             const user = await WebUserModel.findOne({ email }).select('+passwordHash');
-            if (!user || user.status !== 'active' || !bcrypt.compareSync(String(password), user.passwordHash || '')) {
+            // GOLDEN-100 #39: always run the bcrypt compare (against the
+            // dummy hash when there is no usable stored hash) so missing,
+            // disabled and wrong-password logins all cost the same time.
+            const hashToCheck = (user && user.passwordHash) ? user.passwordHash : DUMMY_PASSWORD_HASH;
+            let passwordOk = false;
+            try { passwordOk = bcrypt.compareSync(String(password), hashToCheck); } catch (_) { passwordOk = false; }
+            if (!user || user.status !== 'active' || !passwordOk) {
                 console.log(`[web-auth] login failed email=${email}`);
                 return res.status(401).json({ success: false, error: GENERIC_LOGIN_ERROR, errorCode: 'INVALID_CREDENTIALS' });
             }

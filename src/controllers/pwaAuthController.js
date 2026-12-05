@@ -147,7 +147,10 @@ function createPwaAuthHandlers(deps = {}) {
                 $or: [{ username: identifier }, { email: identifier }, { phone: identifier }]
             }).select('+passwordHash');
 
+            // GOLDEN-100 #39: dummy bcrypt compare so the missing-user
+            // path costs the same time as a real password check.
             if (!user) {
+                authController.dummyPasswordCompare(plainPassword);
                 return res.status(401).json({ success: false, error: GENERIC_LOGIN_ERROR });
             }
 

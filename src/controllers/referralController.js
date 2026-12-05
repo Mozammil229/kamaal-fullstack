@@ -1,10 +1,11 @@
 // ============================================================================
 // PHASE D — "Dost lao, credits pao" (VIRAL LOOP).
 //
-// Deterministic referral code per user: "KML-" + first 6 of
-// SHA-256(username + "|" + kamalDisplayId), uppercased. The Android client
-// derives the SAME code locally with the identical formula, so the Account
-// screen can show it even before /api/referral/my is deployed.
+// Referral code per user: "KML-" + 6 uppercase hex chars. Codes assigned
+// before GOLDEN-100 #38 (2026-12-05) are deterministic (first 6 of
+// SHA-256(username + "|" + kamalDisplayId)) and the Android client could
+// derive those locally; NEW assignments are random (crypto.randomBytes)
+// and the server-stored code is authoritative.
 //
 // Reward: 5 credits to the referrer + 5 credits to the referred user,
 // granted server-side only. One referral per Kamal ID (unique index on
@@ -79,6 +80,15 @@ function referralLink(code) {
  * Deterministic code: "KML-" + first 6 hex chars of
  * SHA-256(username + "|" + kamalDisplayId), uppercased.
  * MUST stay in sync with ReferralManager.deriveCode() on Android.
+ *
+ * GOLDEN-100 #38 (2026-12-05): DEPRECATED for new assignments — the
+ * code was derivable by anyone who knew username + displayId. Kept
+ * exported so pre-existing deterministic codes (already stored on
+ * user rows) keep resolving; lookups always go through the stored
+ * code (findReferrer). New assignments use generateUniqueReferralCode.
+ * NOTE for the Android client: local derivation only matches codes
+ * assigned before this change — the server-stored code (GET
+ * /api/referral/me) is authoritative for newer accounts.
  */
 function deriveReferralCode(username, kamalDisplayId) {
     const clean = String(username || '').trim().toLowerCase();
@@ -92,14 +102,44 @@ function deriveReferralCode(username, kamalDisplayId) {
 }
 
 /**
- * Lazy migration: old random "KAM-XXXX-NNNN" codes (and empty ones) become
- * the deterministic KML- code on first read. Saves only when changed.
+ * GOLDEN-100 #38: random referral code, same public format
+ * ("KML-" + 6 uppercase hex chars) so every existing validator,
+ * link and QR keeps working. 3 random bytes = 16.7M space.
+ */
+function generateReferralCode() {
+    return 'KML-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
+/**
+ * Random code that no existing user holds (bounded retries; on DB
+ * error or repeated collision it still returns a fresh random code —
+ * the referralCode index is non-unique, and a collision would only
+ * share attribution, never break registration).
+ */
+async function generateUniqueReferralCode() {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const code = generateReferralCode();
+        try {
+            const clash = await User.findOne({ referralCode: code }).select('_id').lean();
+            if (!clash) return code;
+        } catch (_) {
+            return code;
+        }
+    }
+    return generateReferralCode();
+}
+
+/**
+ * Lazy assignment: users with a valid stored KML- code keep it
+ * forever (deterministic-era codes included). Empty/legacy codes
+ * get a fresh RANDOM code on first read (GOLDEN-100 #38). Saves
+ * only when changed.
  */
 async function getOrAssignCode(user) {
     if (user.referralCode && /^KML-[0-9A-F]{6}$/.test(user.referralCode)) {
         return user.referralCode;
     }
-    const code = deriveReferralCode(user.username, user.displayKamalId || '');
+    const code = await generateUniqueReferralCode();
     user.referralCode = code;
     // v91 (BugHunter DB P1-13): targeted $set, not whole-doc save().
     try { await User.updateOne({ _id: user._id }, { $set: { referralCode: code } }); } catch (_) { /* best-effort */ }
@@ -180,37 +220,61 @@ async function applyReferralFor({ code, user, kamalId }) {
         return { ok: false, status: 500, error: 'Referral save nahi ho saka. Thodi der baad try karo.' };
     }
 
-    // Award reward + reward server-side, atomically (v91, BugHunter backend
-    // F16 / DB P1-5): the old read-modify-write saves could partially fail —
-    // referrer kept +5, referred got +0, and the row already existed so the
-    // retry was blocked 409 forever. If either grant fails, the row is
-    // deleted so the referral can be retried.
+    // Award reward + reward server-side (v91, BugHunter backend F16 /
+    // DB P1-5): the old read-modify-write saves could partially fail —
+    // referrer kept +5, referred got +0, and the row already existed so
+    // the retry was blocked 409 forever. If either grant fails, the row
+    // is deleted so the referral can be retried.
+    // GOLDEN-100 #49 (2026-12-05): the Promise.all version still had a
+    // partial-failure hole — if one grant landed and the other threw,
+    // the landed grant was NOT rolled back, so the retry double-paid
+    // that side. Grants now run sequentially and any landed grant is
+    // compensated (decremented back) before the row is deleted.
     const { computeSocialTag } = require('../services/socialTagService');
+    let refAfter = null;
+    let userAfter = null;
     try {
         // R1/R2: referral grants land in the PROMOTIONAL (non-transferable)
         // balance — promoCredits grows alongside the total `credits`.
-        const [refAfter, userAfter] = await Promise.all([
-            User.findOneAndUpdate(
-                { _id: referrer._id },
-                {
-                    $inc: { credits: referrerReward, creditsEarned: referrerReward, promoCredits: referrerReward },
-                    $set: { tag: computeSocialTag((Number(referrer.creditsEarned) || 0) + referrerReward) }
-                },
-                { new: true }
-            ),
-            User.findOneAndUpdate(
-                { _id: user._id },
-                {
-                    $inc: { credits: referredReward, creditsEarned: referredReward, promoCredits: referredReward },
-                    $set: { tag: computeSocialTag((Number(user.creditsEarned) || 0) + referredReward) }
-                },
-                { new: true }
-            )
-        ]);
-        if (!refAfter || !userAfter) throw new Error('Grant target missing.');
+        refAfter = await User.findOneAndUpdate(
+            { _id: referrer._id },
+            {
+                $inc: { credits: referrerReward, creditsEarned: referrerReward, promoCredits: referrerReward },
+                $set: { tag: computeSocialTag((Number(referrer.creditsEarned) || 0) + referrerReward) }
+            },
+            { new: true }
+        );
+        if (!refAfter) throw new Error('Grant target missing.');
+        userAfter = await User.findOneAndUpdate(
+            { _id: user._id },
+            {
+                $inc: { credits: referredReward, creditsEarned: referredReward, promoCredits: referredReward },
+                $set: { tag: computeSocialTag((Number(user.creditsEarned) || 0) + referredReward) }
+            },
+            { new: true }
+        );
+        if (!userAfter) throw new Error('Grant target missing.');
         referrer.credits = refAfter.credits;
         user.credits = userAfter.credits;
     } catch (grantErr) {
+        // Compensate whichever grant already landed so a retry of this
+        // referral can never double-pay either side.
+        if (refAfter) {
+            try {
+                await User.updateOne(
+                    { _id: referrer._id },
+                    { $inc: { credits: -referrerReward, creditsEarned: -referrerReward, promoCredits: -referrerReward } }
+                );
+            } catch (_) { /* compensation best-effort */ }
+        }
+        if (userAfter) {
+            try {
+                await User.updateOne(
+                    { _id: user._id },
+                    { $inc: { credits: -referredReward, creditsEarned: -referredReward, promoCredits: -referredReward } }
+                );
+            } catch (_) { /* compensation best-effort */ }
+        }
         try { await Referral.deleteOne({ _id: row._id }); } catch (_) { /* rollback best-effort */ }
         return { ok: false, status: 500, error: 'Referral grant nahi ho saka. Dobara try karo.' };
     }
@@ -385,6 +449,9 @@ async function resolveCode(req, res) {
 module.exports = {
     REFERRAL_REWARD_CREDITS,
     deriveReferralCode,
+    // GOLDEN-100 #38: random code generation for new assignments.
+    generateReferralCode,
+    generateUniqueReferralCode,
     getOrAssignCode,
     getReferralConfig,
     referralLink,

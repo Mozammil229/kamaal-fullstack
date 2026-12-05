@@ -13,6 +13,18 @@ function hashPassword(password) {
     return bcrypt.hashSync(String(password), 10);
 }
 
+// GOLDEN-100 #39 (2026-12-05): timing-oracle guard. A login for a
+// non-existent user used to return 401 immediately (no bcrypt work),
+// while an existing user paid the full bcrypt compare — response time
+// alone revealed whether an account exists, despite the generic error
+// message. Every missing-user login path now runs a dummy compare
+// against this precomputed cost-10 hash (throwaway plaintext, not a
+// credential) so both paths cost the same.
+const DUMMY_PASSWORD_HASH = '$2a$10$S/IZSXzAATqzUDPBRLDGN.HIgPQRaH2RNGE9OoslVRohzWQ8pcX8u';
+function dummyPasswordCompare(password) {
+    try { bcrypt.compareSync(String(password), DUMMY_PASSWORD_HASH); } catch (_) { /* timing only */ }
+}
+
 // ADMIN WEB-USERS FIX (2026-12-04): record which client registered the
 // account, from the x-kamaal-client header. Allowlist only; anything else
 // (including a missing header — every current client) records ''. Pure
@@ -250,11 +262,13 @@ async function register(req, res) {
 
     const pHash = hashPassword(plainPassword);
     const token = generateToken(cleanUsername);
-    // PHASE D — deterministic referral code: "KML-" + first 6 of
-    // SHA-256(username + "|" + kamalDisplayId), uppercased. The Android
-    // client derives the identical code locally (ReferralManager).
-    const { deriveReferralCode } = require('./referralController');
-    const userReferral = deriveReferralCode(cleanUsername, displayId);
+    // GOLDEN-100 #38 (2026-12-05): new accounts get a RANDOM referral
+    // code (the old deterministic SHA-256 derivation was computable by
+    // anyone who knew username + displayId). Generated inside the try
+    // below, just before the user row is created (uniqueness check
+    // needs the DB). Existing deterministic codes keep working —
+    // lookups always use the stored code.
+    const { generateUniqueReferralCode } = require('./referralController');
 
     const { isDbConnected } = require('../config/db');
     if (!isDbConnected()) {
@@ -312,7 +326,8 @@ async function register(req, res) {
             deviceId: deviceId ? deviceId.trim() : '',
             displayKamalId: String(displayId || '').slice(0, 32),
             credits: baseCredits,
-            referralCode: userReferral,
+            // GOLDEN-100 #38: random code for new accounts.
+            referralCode: await generateUniqueReferralCode(),
             referredBy: effectiveReferralCode || '',
             registeredVia: registeredViaFromReq(req),
             status: 'active',
@@ -422,7 +437,10 @@ async function login(req, res) {
 
         // SECURITY FIX (#9): generic error for both cases — distinct messages
         // ("User not found" vs "Invalid password") allow username enumeration.
+        // GOLDEN-100 #39: dummy bcrypt compare so the missing-user path
+        // costs the same time as a real password check (no timing oracle).
         if (!user) {
+            dummyPasswordCompare(plainPassword);
             return res.status(401).json({ success: false, error: 'Invalid credentials.' });
         }
 
@@ -581,7 +599,8 @@ async function googleLogin(req, res) {
             // the same defaults register uses (signup credits, referral
             // code, trial plan). passwordHash is required by the schema —
             // a bcrypt hash of a random secret nobody knows.
-            const { deriveReferralCode } = require('./referralController');
+            // GOLDEN-100 #38: random referral code for new accounts.
+            const { generateUniqueReferralCode } = require('./referralController');
             const baseCredits = conf?.defaultSignupCredits ?? 2;
             const base = sanitizeGoogleUsername(googleUser.email);
             let created = null;
@@ -605,7 +624,7 @@ async function googleLogin(req, res) {
                         deviceId: '',
                         displayKamalId: '',
                         credits: baseCredits,
-                        referralCode: deriveReferralCode(candidate, ''),
+                        referralCode: await generateUniqueReferralCode(),
                         referredBy: '',
                         registeredVia: registeredViaFromReq(req),
                         status: 'active',
@@ -716,6 +735,8 @@ module.exports = {
     generateToken,
     normalizeLoginIdentifier,
     hashPassword,
+    // GOLDEN-100 #39: shared timing-oracle guard for the PWA login path.
+    dummyPasswordCompare,
     // ANTIGRAVITY LOGIN test hooks (same pattern as middleware/auth's
     // _localRevocationCount): let the suite assert the Google tokeninfo
     // claim checks + username sanitization without a real Google token.
