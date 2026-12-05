@@ -175,8 +175,13 @@ async function authorizePatch(req, res) {
                 return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
             }
 
+            // Legacy docs created before holdSeq existed have NO holdSeq
+            // field (the schema default only applies on creation), so a
+            // plain { holdSeq: 0 } filter never matches them and authorize
+            // 503s forever (device bug 2026-12-05). The $exists:false arm
+            // lets a missing field win the same CAS; $inc then creates it.
             const locked = await User.findOneAndUpdate(
-                { username: target, holdSeq: user.holdSeq || 0 },
+                { username: target, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
                 { $inc: { holdSeq: 1 } },
                 { new: true }
             );
@@ -437,8 +442,10 @@ async function authorizeLiveCall(req, res) {
                 return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
             }
 
+            // Same legacy-doc guard as authorizePatch: missing holdSeq
+            // must match (see note there — device bug 2026-12-05).
             const locked = await User.findOneAndUpdate(
-                { username: target, holdSeq: user.holdSeq || 0 },
+                { username: target, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
                 { $inc: { holdSeq: 1 } },
                 { new: true }
             );

@@ -40,6 +40,11 @@ function matches(row, query) {
             if (!Array.isArray(val) || !val.some((clause) => matches(row, clause))) return false;
             continue;
         }
+        // Mongo $exists semantics: matches on field presence, not value.
+        if (val && typeof val === 'object' && '$exists' in val) {
+            if ((row[key] !== undefined) !== Boolean(val.$exists)) return false;
+            continue;
+        }
         if (row[key] === undefined) return false;
         if (String(row[key]) !== String(val)) return false;
     }
@@ -52,7 +57,13 @@ function matches(row, query) {
 function matchesUpdateFilter(row, query) {
     if (!query || typeof query !== 'object') return true;
     for (const [key, val] of Object.entries(query)) {
+        if (key === '$or') {
+            if (!Array.isArray(val) || !val.some((clause) => matchesUpdateFilter(row, clause))) return false;
+            continue;
+        }
         if (val && typeof val === 'object' && !Array.isArray(val)) {
+            // Mongo $exists semantics (legacy holdSeq-less docs, 2026-12-05).
+            if ('$exists' in val && (row[key] !== undefined) !== Boolean(val.$exists)) return false;
             if ('$gte' in val && !(row[key] >= val.$gte)) return false;
             if ('$gt' in val && !(row[key] > val.$gt)) return false;
             if ('$lte' in val && !(row[key] <= val.$lte)) return false;
