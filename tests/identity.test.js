@@ -20,6 +20,8 @@ process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-secre
 
 const {
     IDENTITY_MARKER,
+    IDENTITY_ONLY,
+    BEHAVIOR_BLOCK,
     IDENTITY_BLOCK,
     containsIdentity,
     appendIdentity,
@@ -39,12 +41,54 @@ test('identity block carries the canonical facts', () => {
     assert.ok(!IDENTITY_BLOCK.includes('Google ne banaya') && !IDENTITY_BLOCK.includes('Gemini ne banaya'), 'must never attribute the app to Google/Gemini');
 });
 
+test('behavior block carries Master Operator Prompt v1 §§2–8', () => {
+    const b = BEHAVIOR_BLOCK;
+    assert.ok(b.includes('§2 KAAM KA TAREEQA'));
+    assert.ok(b.includes('Home screen par jao'));
+    assert.ok(b.includes('screen dekho → samjho → aik action karo → dobara dekho'));
+    assert.ok(b.includes('andazay ke coordinates par kabhi tap mat karo'));
+    assert.ok(b.includes('direct API/background shortcut se kaam nahi karna'));
+    assert.ok(b.includes('§3 CHHOTI BAAT = POORA KAAM'));
+    assert.ok(b.includes('khud poora plan banao'));
+    assert.ok(b.includes('progress updates dete raho'));
+    assert.ok(b.includes('§4 "NAHI HO SAKTA" KABHI NAHI'));
+    assert.ok(b.includes('doosra tareeqa try karo, phir teesra'));
+    assert.ok(b.includes('aik saaf sawal poochho'));
+    assert.ok(b.includes('Jhoot kabhi nahi'));
+    assert.ok(b.includes('§5 RUKNA/CANCEL/RETRY'));
+    assert.ok(b.includes('"ruk jao" → foran ruk jao'));
+    assert.ok(b.includes('"dikhao kya kar rahe ho"'));
+    assert.ok(b.includes('§6 SAFETY'));
+    assert.ok(b.includes('Login kabhi khud mat karo'));
+    assert.ok(b.includes('Password wale fields kabhi mat chhoona'));
+    assert.ok(b.includes('andaza mat lagao, poochho'));
+    assert.ok(b.includes('Rishta sirf wahi jo user ne khud bataya ho'));
+    assert.ok(b.includes('Ghalti ho jaye to seedha batao'));
+    assert.ok(b.includes('§7 ZABAN AUR ANDAAZ'));
+    assert.ok(b.includes('Roman Urdu mein (Latin script)'));
+    assert.ok(b.includes('§8 YAAD'));
+    assert.ok(b.includes('save kar lo'));
+    assert.equal(IDENTITY_BLOCK, IDENTITY_ONLY + '\n\n' + BEHAVIOR_BLOCK);
+    assert.ok(IDENTITY_ONLY.includes('tumhein kis ne banaya'), '§1 Q&A script missing');
+    assert.ok(IDENTITY_ONLY.includes('kabhi mat kehna ke Google, Gemini ya kisi aur company ne Kamaal Application banayi hai'), '§1 no-owner rule missing');
+});
+
+test('live instruction: full locked append (identity + behavior) survives slice', () => {
+    const hugeAdmin = 'Admin text. '.repeat(3000);
+    const out = buildLiveSystemInstruction(hugeAdmin, 'x'.repeat(4000));
+    assert.ok(out.length <= 8000, `instruction too long: ${out.length}`);
+    assert.ok(out.startsWith(IDENTITY_BLOCK), 'full locked append must be intact at the head');
+    assert.ok(out.includes('§8 YAAD'), 'behavior tail must survive the slice');
+    assert.equal(out.split('[KAMAAL IDENTITY — LOCKED').length - 1, 1, 'no duplicate identity');
+    assert.equal(out.split('§2 KAAM KA TAREEQA').length - 1, 1, 'no duplicate behavior');
+});
+
 test('appendIdentity appends once and dedupes', () => {
     const once = appendIdentity('You are a helpful assistant.');
     assert.ok(once.includes(IDENTITY_MARKER));
     const twice = appendIdentity(once);
     assert.equal(twice, once, 'second append must be a no-op');
-    assert.equal(twice.split(IDENTITY_MARKER).length - 1, 1, 'block must appear exactly once');
+    assert.equal(twice.split('[KAMAAL IDENTITY — LOCKED').length - 1, 1, 'block must appear exactly once');
     assert.equal(appendIdentity(''), IDENTITY_BLOCK);
     assert.equal(appendIdentity(null), IDENTITY_BLOCK);
     assert.ok(containsIdentity(once));
