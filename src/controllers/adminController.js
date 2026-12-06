@@ -809,11 +809,19 @@ async function updateConfig(req, res) {
         transferDailyCap,
         systemPrompt,
         currentModel,
+        // Glass engine default (2026-12-06).
+        defaultGlassEngine,
         liveInstructions,
         onlineTool,
         // GOLDEN-100 G2: WhatsApp message templates (admin panel form).
         whatsappTemplates
     } = req.body;
+
+    // Glass engine default (2026-12-06): enum-validated up front so an
+    // invalid value rejects the whole request with NO partial write.
+    if (defaultGlassEngine !== undefined && !['simple', 'bilal', 'liquid', 'vaso'].includes(defaultGlassEngine)) {
+        return res.status(400).json({ success: false, error: 'defaultGlassEngine must be one of: simple, bilal, liquid, vaso.' });
+    }
 
     // v91 (BugHunter backend F21): reject non-finite numbers up front —
     // Number(NaN) used to flow into the doc and 500 on save.
@@ -890,6 +898,8 @@ async function updateConfig(req, res) {
         if (transferDailyCap !== undefined) set.transferDailyCap = Math.floor(Number(transferDailyCap));
         if (systemPrompt !== undefined) set.systemPrompt = systemPrompt;
         if (currentModel !== undefined) set.currentModel = currentModel;
+        // Glass engine default (2026-12-06): value already enum-validated above.
+        if (defaultGlassEngine !== undefined) set.defaultGlassEngine = defaultGlassEngine;
         // VOXPILOT PHASE 2 (v58): admin-editable Live custom instructions.
         if (liveInstructions !== undefined) set.liveInstructions = String(liveInstructions).slice(0, 4000);
         if (onlineTool !== undefined && onlineTool !== null && typeof onlineTool === 'object') {

@@ -49,6 +49,10 @@ const AppConfigSchema = new mongoose.Schema({
     // keep in sync with DEFAULT_LIVE_INSTRUCTIONS in liveTokenService.js.
     liveInstructions: { type: String, default: 'Jawab hamesha 1 se 6 short lines mein do, dostana aur seedha — bina soche hue dikhaye, bina lambi tafseel ke.' },
     currentModel: { type: String, default: 'gemini-3.6-flash' },
+    // Glass engine default (2026-12-06): admin-editable default glass
+    // engine for clients. Free users always get Simple (enforced
+    // client-side); Pro engines need Pro.
+    defaultGlassEngine: { type: String, default: 'liquid', enum: ['simple', 'bilal', 'liquid', 'vaso'] },
     // v91 (BugHunter DB P1-12): the live-verified reward is 5+5. Default was
     // 10 and nothing ever read it; referralController now reads this value.
     // R1 (2026-12-05): SUPERSEDED by the split rates below (new-user bonus /

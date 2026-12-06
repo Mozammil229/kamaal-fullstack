@@ -640,6 +640,18 @@
                                 <input type="number" id="transferDailyCap" value="100" min="0" max="1000000" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                         </div>
+                        <!-- Glass engine default (2026-12-06): admin-set default
+                             glass engine for clients. -->
+                        <div>
+                            <label class="text-[11px] text-gray-400 block mb-1">Default Glass Engine</label>
+                            <select id="defaultGlassEngine" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <option value="simple">Simple</option>
+                                <option value="bilal">Bilal</option>
+                                <option value="liquid" selected>Liquid</option>
+                                <option value="vaso">Vaso</option>
+                            </select>
+                            <p class="text-[10px] text-gray-500 mt-1">Free users always get Simple; Pro engines need Pro.</p>
+                        </div>
                         <div>
                             <label class="text-[11px] text-gray-400 block mb-1">Support WhatsApp / Contact Info</label>
                             <input type="text" id="supportContact" placeholder="e.g. +923001234567" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
@@ -2064,6 +2076,8 @@
             const referralMaxPerDayPerReferrer = document.getElementById('referralMaxPerDayPerReferrer').value;
             const transferMaxPerTx = document.getElementById('transferMaxPerTx').value;
             const transferDailyCap = document.getElementById('transferDailyCap').value;
+            // Glass engine default (2026-12-06).
+            const defaultGlassEngine = document.getElementById('defaultGlassEngine').value;
             const supportContact = document.getElementById('supportContact').value;
 
             try {
@@ -2079,6 +2093,7 @@
                         referralMaxPerDayPerReferrer,
                         transferMaxPerTx,
                         transferDailyCap,
+                        defaultGlassEngine,
                         whiteLabel: { supportContact }
                     })
                 });
@@ -2186,6 +2201,8 @@
                     if (data.referralMaxPerDayPerReferrer !== undefined) document.getElementById('referralMaxPerDayPerReferrer').value = data.referralMaxPerDayPerReferrer;
                     if (data.transferMaxPerTx !== undefined) document.getElementById('transferMaxPerTx').value = data.transferMaxPerTx;
                     if (data.transferDailyCap !== undefined) document.getElementById('transferDailyCap').value = data.transferDailyCap;
+                    // Glass engine default (2026-12-06).
+                    if (data.defaultGlassEngine !== undefined) document.getElementById('defaultGlassEngine').value = data.defaultGlassEngine;
                     if (data.onlineTool) {
                         document.getElementById('otEnabled').value = data.onlineTool.enabled === false ? 'false' : 'true';
                         if (data.onlineTool.minCredits !== undefined) document.getElementById('otMinCredits').value = data.onlineTool.minCredits;

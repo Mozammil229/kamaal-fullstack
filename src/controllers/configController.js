@@ -52,6 +52,9 @@ let localConfig = {
     liveInstructions: 'Jawab hamesha 1 se 6 short lines mein do, dostana aur seedha — bina soche hue dikhaye, bina lambi tafseel ke.',
     // v91 (BugHunter DB P2-23): the retired gemini-2.5-flash was the default.
     currentModel: 'gemini-3.6-flash',
+    // Glass engine default (2026-12-06): mirror of AppConfig schema
+    // default; admin-editable via updateConfig.
+    defaultGlassEngine: 'liquid',
     referralReward: 5,
     // R1/R2 (2026-12-05): referral split rates + transfer limits (mirror of
     // AppConfig schema defaults; admin-editable via updateConfig).
@@ -93,6 +96,10 @@ async function getAppConfig(req, res) {
             featureFlags: conf.featureFlags,
             whiteLabel: conf.whiteLabel,
             onlineTool: conf.onlineTool,
+            // Glass engine default (2026-12-06): clients read the
+            // admin-set default; legacy docs without the field get
+            // the schema default.
+            defaultGlassEngine: conf.defaultGlassEngine || 'liquid',
             // GOLDEN-100 G2: WhatsApp templates (message texts only, no
             // secrets) — the admin panel loads its form from here.
             whatsappTemplates: conf.whatsappTemplates || {},
