@@ -29,6 +29,9 @@ router.use(requireAdminAuth);
 router.get('/telemetry', adminController.getTelemetry);
 router.get('/users', adminController.getUsers);
 router.post('/user/update', adminController.updateUser);
+// ADMIN SET PASSWORD (2026-12-06): panel sets a user's new password
+// (merged list row id + source); revokes all of the user's sessions.
+router.post('/users/:id/set-password', adminController.setUserPassword);
 router.get('/transactions', adminController.getTransactions);
 router.post('/chat/broadcast', adminController.broadcast);
 router.post('/chat/send-direct', adminController.sendDirectMessage);

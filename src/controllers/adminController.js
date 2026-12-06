@@ -1,8 +1,14 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const { serverError } = require('../utils/serverError');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const User = require('../models/User');
+// ADMIN SET PASSWORD (2026-12-06): merged-list rows live in User (app/
+// PWA) or WebUser (patcher site); refresh rows are the PWA sessions.
+const WebUser = require('../models/WebUser');
+const RefreshToken = require('../models/RefreshToken');
+const { hashPassword } = require('./authController');
 const PaymentProof = require('../models/PaymentProof');
 const RedeemKey = require('../models/RedeemKey');
 const Transaction = require('../models/Transaction');
@@ -300,6 +306,95 @@ async function updateUser(req, res) {
         }
 
         return res.json({ success: true, message: `Updated user '${username}' successfully.`, user: finalUser });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
+// ADMIN SET PASSWORD (2026-12-06) — admin sets a user's password from
+// the panel. User order: the WhatsApp-OTP reset is retired from the
+// app; a locked-out user talks to the admin on WhatsApp and the admin
+// sets the new password here (the OTP backend code stays, inert).
+// POST /api/admin/users/:id/set-password {newPassword, source}
+// source 'web'|'app' picks the collection (same merged-list pattern as
+// the webAuthController admin update/delete); missing source falls
+// back web-first then app; an invalid source is a 400. The password is
+// bcrypt-hashed with the same helper as register/login and ALL
+// sessions are revoked exactly like the OTP reset flow did: app users
+// lose every refresh-token row + the stored Android JWT (User.token,
+// also pushed to RevokedToken); web users get passwordChangedAt, which
+// the webAuth middleware enforces against the token's iat (web JWTs
+// are stateless, so the timestamp IS the revocation). The password —
+// plain or hashed — is NEVER logged, returned, or written to audit.
+async function setUserPassword(req, res) {
+    await connectToDatabase();
+    const id = String(req.params.id || '');
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ success: false, error: 'Invalid user id.' });
+    }
+    const newPassword = req.body && req.body.newPassword;
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+        return res.status(400).json({ success: false, error: 'Password must be at least 8 characters.' });
+    }
+    const source = req.body && req.body.source;
+    if (source !== undefined && source !== null && source !== '' && source !== 'web' && source !== 'app') {
+        return res.status(400).json({ success: false, error: 'Field "source" must be "web" or "app".' });
+    }
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline. Please try again.' });
+    }
+    try {
+        // Explicit source wins; missing source (old cached panel) tries
+        // WebUser first, then User — the row's own model is the match.
+        let doc = null;
+        let isApp = false;
+        if (source === 'web') {
+            doc = await WebUser.findById(id).select('email');
+        } else if (source === 'app') {
+            doc = await User.findById(id).select('username token');
+            isApp = true;
+        } else {
+            doc = await WebUser.findById(id).select('email');
+            if (!doc) {
+                doc = await User.findById(id).select('username token');
+                isApp = !!doc;
+            }
+        }
+        if (!doc) return res.status(404).json({ success: false, error: 'User not found.' });
+
+        const passwordHash = hashPassword(newPassword);
+        if (isApp) {
+            const oldToken = doc.token;
+            await User.updateOne({ _id: doc._id }, { $set: { passwordHash, token: '' } });
+            // Revoke ALL sessions: every PWA refresh family + the stored
+            // Android JWT (same as the OTP reset flow).
+            await RefreshToken.updateMany({ userId: doc._id }, { $set: { revokedAt: new Date() } });
+            if (oldToken) await revokeToken(oldToken, 'admin_set_password');
+        } else {
+            await WebUser.updateOne(
+                { _id: doc._id },
+                { $set: { passwordHash, passwordChangedAt: new Date() } }
+            );
+        }
+
+        // Audit: admin identity + target + timestamp (AdminAudit
+        // createdAt) only — NEVER the password or its hash.
+        try {
+            await AdminAudit.create({
+                adminId: req.adminUser || 'admin',
+                action: 'admin_set_password',
+                audience: isApp ? String(doc.username || '') : String(doc.email || ''),
+                count: 1
+            });
+        } catch (e) {
+            console.error('[admin setUserPassword] audit row failed:', e.message);
+        }
+
+        return res.json({
+            success: true,
+            message: 'Password updated. All existing sessions for this user were revoked.',
+            source: isApp ? 'app' : 'web'
+        });
     } catch (e) {
         return serverError(res, e);
     }
@@ -966,6 +1061,7 @@ module.exports = {
     getTelemetry,
     getUsers,
     updateUser,
+    setUserPassword,
     getTransactions,
     broadcast,
     sendDirectMessage,

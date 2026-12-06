@@ -1001,6 +1001,36 @@
     </div>
 
     <!-- ============================================================== -->
+    <!-- MODAL: ADMIN SET PASSWORD (2026-12-06)                         -->
+    <!-- Admin sets a user's new password (locked-out user asks on     -->
+    <!-- WhatsApp; admin sets it here). Same in-page pattern as        -->
+    <!-- adminConfirmModal (no native dialogs). The password is typed  -->
+    <!-- twice, sent once, then cleared — it is NEVER shown after save.-->
+    <!-- ============================================================== -->
+    <div id="setPasswordModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" onclick="if(event.target===this)closeSetPasswordModal()">
+        <div class="glass-card w-full max-w-sm rounded-2xl border border-gray-700 p-6 shadow-2xl">
+            <p class="text-sm text-white font-bold mb-1">Set new password</p>
+            <p id="setPasswordWho" class="text-xs text-gray-400 mb-4 break-all"></p>
+            <div id="setPasswordForm">
+                <input type="password" id="setPasswordNew" placeholder="New password (min 8 characters)" autocomplete="new-password" class="w-full bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none mb-2">
+                <input type="password" id="setPasswordConfirm" placeholder="Type the same password again" autocomplete="new-password" class="w-full bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none mb-2">
+                <p class="text-[11px] text-gray-500 mb-3">Saving revokes ALL of this user's current sessions. Tell the user the new password on WhatsApp.</p>
+                <p id="setPasswordError" class="text-xs text-red-300 mb-3 hidden"></p>
+                <div class="flex items-center justify-end space-x-2">
+                    <button id="setPasswordCancel" onclick="closeSetPasswordModal()" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-gray-300 font-bold transition">Cancel</button>
+                    <button id="setPasswordSave" onclick="submitSetPassword()" class="bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 border border-sky-500/40 px-4 py-2 rounded-xl text-xs font-bold transition">Set password</button>
+                </div>
+            </div>
+            <div id="setPasswordDone" class="hidden">
+                <p id="setPasswordDoneMsg" class="text-xs text-emerald-300 mb-4"></p>
+                <div class="flex items-center justify-end">
+                    <button onclick="closeSetPasswordModal()" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-gray-300 font-bold transition">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
     <!-- MODAL 3: OWNER AUTHENTICATION OVERLAY -->
     <!-- ============================================================== -->
     <div id="loginOverlay" class="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex items-center justify-center p-4">
@@ -1263,6 +1293,7 @@
                     '<td class="px-4 py-3 text-gray-400">' + escapeHtml(created) + '</td>' +
                     '<td class="px-4 py-3 text-gray-400">' + escapeHtml(lastLogin) + '</td>' +
                     '<td class="px-4 py-3 text-right whitespace-nowrap">' +
+                        '<button onclick="openSetPasswordModal(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-sky-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-sky-300 font-bold transition border border-sky-500/30 mr-1">Set password</button>' +
                         '<button onclick="setWebUserDisabled(\'' + u.id + '\', ' + (!disabled) + ', \'' + source + '\')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
                         '<button onclick="deleteWebUser(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
                     '</td></tr>';
@@ -1386,7 +1417,89 @@
         }
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && _adminConfirmResolve) adminConfirmAnswer(false);
+            if (e.key === 'Escape' && _setPasswordTarget) closeSetPasswordModal();
         });
+
+        // ADMIN SET PASSWORD (2026-12-06): in-page password modal (same
+        // pattern as adminConfirm — no native dialogs). The target is
+        // resolved from panel data by id+source at open time and kept in
+        // _setPasswordTarget, so the modal can never act on the wrong
+        // row. The typed password is sent once and cleared immediately;
+        // it is never displayed after save.
+        let _setPasswordTarget = null;
+        let _setPasswordBusy = false;
+        function openSetPasswordModal(id, source) {
+            const src = source === 'app' ? 'app' : 'web';
+            let who = 'this user';
+            const merged = allWebUsersData.find(u => u.id === id && (u.source === 'app' ? 'app' : 'web') === src);
+            const main = allUsersData.find(u => String(u._id) === String(id));
+            if (merged) who = merged.username ? '@' + merged.username : (merged.email || who);
+            else if (main) who = '@' + main.username;
+            _setPasswordTarget = { id, source: src, who };
+            document.getElementById('setPasswordWho').innerText = 'User: ' + who + ' (' + src.toUpperCase() + ')';
+            document.getElementById('setPasswordNew').value = '';
+            document.getElementById('setPasswordConfirm').value = '';
+            document.getElementById('setPasswordError').classList.add('hidden');
+            document.getElementById('setPasswordForm').classList.remove('hidden');
+            document.getElementById('setPasswordDone').classList.add('hidden');
+            document.getElementById('setPasswordSave').disabled = false;
+            document.getElementById('setPasswordCancel').disabled = false;
+            document.getElementById('setPasswordModal').classList.remove('hidden');
+            document.getElementById('setPasswordNew').focus();
+        }
+        function closeSetPasswordModal() {
+            if (_setPasswordBusy) return;
+            // Always clear the inputs — the password never lingers in DOM.
+            document.getElementById('setPasswordNew').value = '';
+            document.getElementById('setPasswordConfirm').value = '';
+            document.getElementById('setPasswordModal').classList.add('hidden');
+            _setPasswordTarget = null;
+        }
+        function setPasswordShowError(text) {
+            const el = document.getElementById('setPasswordError');
+            el.innerText = text;
+            el.classList.remove('hidden');
+        }
+        async function submitSetPassword() {
+            if (_setPasswordBusy || !_setPasswordTarget) return;
+            const pw = document.getElementById('setPasswordNew').value;
+            const confirmPw = document.getElementById('setPasswordConfirm').value;
+            if (pw.length < 8) { setPasswordShowError('Password must be at least 8 characters.'); return; }
+            if (pw !== confirmPw) { setPasswordShowError('Passwords do not match. Type the same password twice.'); return; }
+            _setPasswordBusy = true;
+            document.getElementById('setPasswordSave').disabled = true;
+            document.getElementById('setPasswordCancel').disabled = true;
+            document.getElementById('setPasswordError').classList.add('hidden');
+            const target = _setPasswordTarget;
+            try {
+                const res = await fetch('/api/admin/users/' + encodeURIComponent(target.id) + '/set-password', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ newPassword: pw, source: target.source })
+                });
+                const data = await res.json();
+                // Clear inputs right after submit — success or failure.
+                document.getElementById('setPasswordNew').value = '';
+                document.getElementById('setPasswordConfirm').value = '';
+                if (data.success) {
+                    document.getElementById('setPasswordForm').classList.add('hidden');
+                    document.getElementById('setPasswordDoneMsg').innerText = 'Password set for ' + target.who + '. All existing sessions were revoked — tell the user the new password on WhatsApp.';
+                    document.getElementById('setPasswordDone').classList.remove('hidden');
+                    const msg = document.getElementById('webUsersMsg');
+                    if (msg) { msg.innerText = 'Password updated for ' + target.who + '.'; msg.classList.remove('hidden'); }
+                } else {
+                    setPasswordShowError(data.error || 'Could not set the password.');
+                }
+            } catch (err) {
+                document.getElementById('setPasswordNew').value = '';
+                document.getElementById('setPasswordConfirm').value = '';
+                setPasswordShowError('Connection error: ' + err.message);
+            } finally {
+                _setPasswordBusy = false;
+                document.getElementById('setPasswordSave').disabled = false;
+                document.getElementById('setPasswordCancel').disabled = false;
+            }
+        }
 
         async function deleteWebUser(id, source) {
             const row = allWebUsersData.find(u => u.id === id && (u.source === 'app' ? 'app' : 'web') === (source || 'web'));
@@ -1584,6 +1697,9 @@
                         </button>
                         <button onclick="openUserModal('${u.username}')" class="bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 border border-sky-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition">
                             <i class="fa-solid fa-pen-to-square mr-1"></i> Edit
+                        </button>
+                        <button onclick="openSetPasswordModal('${u._id}', 'app')" class="bg-violet-500/20 hover:bg-violet-500/40 text-violet-300 border border-violet-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Set a new password for this user">
+                            <i class="fa-solid fa-key mr-1"></i> Password
                         </button>
                         <button onclick="toggleBeta('${u.username}', ${u.betaMember ? 'false' : 'true'})" class="${u.betaMember ? 'bg-gray-700/40 hover:bg-rose-500/30 text-gray-300 hover:text-rose-300 border border-gray-600/40' : 'bg-teal-500/20 hover:bg-teal-500/40 text-teal-300 border border-teal-500/40'} px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Beta membership (Story Video XML features)">
                             ${u.betaMember ? 'Remove Beta' : 'Approve Beta'}

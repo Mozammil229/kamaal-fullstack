@@ -18,7 +18,11 @@ const WebUserSchema = new mongoose.Schema({
     // SECURITY: never returned by default — must be explicitly selected.
     passwordHash: { type: String, required: true, select: false },
     status: { type: String, enum: ['active', 'disabled'], default: 'active' },
-    lastLoginAt: { type: Date, default: null }
+    lastLoginAt: { type: Date, default: null },
+    // ADMIN SET PASSWORD (2026-12-06): web JWTs are stateless (no
+    // revocation list), so the admin password-set stamps this and the
+    // webAuth middleware rejects tokens issued before it.
+    passwordChangedAt: { type: Date, default: null }
 }, { timestamps: true, collection: 'webusers' });
 
 WebUserSchema.index({ createdAt: -1 });

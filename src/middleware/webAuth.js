@@ -9,6 +9,9 @@
 // Expiry is enforced by jwt.verify. A disabled web account gets 403.
 // There is no web logout/revocation list (no logout route in scope):
 // the site drops the token client-side and the 7-day expiry bounds it.
+// One exception (2026-12-06): an admin password-set stamps
+// WebUser.passwordChangedAt and tokens issued before it are rejected
+// below — that timestamp is the revocation for password changes.
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const WebUser = require('../models/WebUser');
 const { verifyWebToken } = require('../controllers/webAuthController');
@@ -44,6 +47,15 @@ function createAuthenticateWebUser(WebUserModel, dbGate) {
         }
         if (user.status !== 'active') {
             return res.status(403).json({ success: false, error: 'Account disabled.' });
+        }
+        // ADMIN SET PASSWORD (2026-12-06): a token issued before the
+        // last admin password change is dead (stateless-JWT revocation).
+        // iat is second-granular, so compare in whole seconds: a token
+        // issued in the SAME second as the change (the fresh login
+        // right after it) must not be rejected.
+        if (user.passwordChangedAt && decoded.iat
+            && decoded.iat < Math.floor(new Date(user.passwordChangedAt).getTime() / 1000)) {
+            return res.status(401).json({ success: false, error: 'Invalid or expired token.' });
         }
         req.webUser = user;
         next();
