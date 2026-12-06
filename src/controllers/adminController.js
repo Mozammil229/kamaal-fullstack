@@ -819,8 +819,8 @@ async function updateConfig(req, res) {
 
     // Glass engine default (2026-12-06): enum-validated up front so an
     // invalid value rejects the whole request with NO partial write.
-    if (defaultGlassEngine !== undefined && !['simple', 'bilal', 'liquid', 'vaso'].includes(defaultGlassEngine)) {
-        return res.status(400).json({ success: false, error: 'defaultGlassEngine must be one of: simple, bilal, liquid, vaso.' });
+    if (defaultGlassEngine !== undefined && !['simple', 'bilal', 'liquid', 'vaso', 'mix'].includes(defaultGlassEngine)) {
+        return res.status(400).json({ success: false, error: 'defaultGlassEngine must be one of: simple, bilal, liquid, vaso, mix.' });
     }
 
     // v91 (BugHunter backend F21): reject non-finite numbers up front —

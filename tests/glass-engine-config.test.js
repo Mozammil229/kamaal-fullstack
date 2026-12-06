@@ -90,7 +90,7 @@ describe('defaultGlassEngine config', () => {
     });
 
     it('valid values save and are exposed by GET /api/app/config', async () => {
-        for (const engine of ['simple', 'bilal', 'vaso', 'liquid']) {
+        for (const engine of ['simple', 'bilal', 'vaso', 'liquid', 'mix']) {
             const r = await call('POST', '/api/admin/config/update', ADMIN, { defaultGlassEngine: engine });
             assert.equal(r.status, 200, `${engine}: ${JSON.stringify(r.json)}`);
             assert.equal(r.json.config.defaultGlassEngine, engine);

@@ -52,7 +52,7 @@ const AppConfigSchema = new mongoose.Schema({
     // Glass engine default (2026-12-06): admin-editable default glass
     // engine for clients. Free users always get Simple (enforced
     // client-side); Pro engines need Pro.
-    defaultGlassEngine: { type: String, default: 'liquid', enum: ['simple', 'bilal', 'liquid', 'vaso'] },
+    defaultGlassEngine: { type: String, default: 'liquid', enum: ['simple', 'bilal', 'liquid', 'vaso', 'mix'] },
     // v91 (BugHunter DB P1-12): the live-verified reward is 5+5. Default was
     // 10 and nothing ever read it; referralController now reads this value.
     // R1 (2026-12-05): SUPERSEDED by the split rates below (new-user bonus /
