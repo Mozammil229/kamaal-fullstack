@@ -135,6 +135,7 @@ function toSafeWebUser(u) {
     return {
         id: u._id ? u._id.toString() : undefined,
         email: u.email,
+        name: u.name || '',
         username: null,
         status: u.status,
         lastLoginAt: u.lastLoginAt || null,
@@ -171,6 +172,7 @@ function toSafeAppUser(u) {
     return {
         id: u._id ? u._id.toString() : undefined,
         email: u.email || '',
+        name: u.name || '',
         username: u.username || null,
         status: u.status === 'banned' ? 'disabled' : 'active',
         lastLoginAt: u.lastActiveAt || null,
@@ -355,9 +357,20 @@ function createWebAuthHandlers(deps = {}) {
                 return res.status(400).json({ success: false, error: 'Invalid user id.', errorCode: 'INVALID_ID' });
             }
             const disabled = req.body && req.body.disabled;
-            if (typeof disabled !== 'boolean') {
-                return res.status(400).json({ success: false, error: 'Field "disabled" (true/false) is required.', errorCode: 'INVALID_BODY' });
+            // ADMIN USER EDIT (2026-12-06): the panel's Edit modal also
+            // sends `name` (display name). Either field may come alone;
+            // at least one must be present and valid. Old panel calls
+            // ({disabled, source}) behave exactly as before.
+            const rawName = req.body && req.body.name;
+            const hasDisabled = typeof disabled === 'boolean';
+            const hasName = rawName !== undefined;
+            if (hasName && (typeof rawName !== 'string' || rawName.trim().length > 100)) {
+                return res.status(400).json({ success: false, error: 'Field "name" must be a string of at most 100 characters.', errorCode: 'INVALID_BODY' });
             }
+            if (!hasDisabled && !hasName) {
+                return res.status(400).json({ success: false, error: 'Field "disabled" (true/false) or "name" is required.', errorCode: 'INVALID_BODY' });
+            }
+            const cleanName = hasName ? rawName.trim() : undefined;
             const target = resolveAdminTarget(req.body && req.body.source);
             if (!target) {
                 return res.status(400).json({ success: false, error: 'Field "source" must be "web" or "app".', errorCode: 'INVALID_BODY' });
@@ -367,24 +380,20 @@ function createWebAuthHandlers(deps = {}) {
             // then app — the row's own model is the one that matches.
             let doc = null;
             let isApp = target.isApp;
+            // Patch builder: status only when `disabled` was sent, name
+            // only when sent — a name-only edit never flips status.
+            const patchFor = (appRow) => {
+                const p = {};
+                if (hasDisabled) p.status = appRow ? (disabled ? 'banned' : 'active') : (disabled ? 'disabled' : 'active');
+                if (cleanName !== undefined) p.name = cleanName;
+                return p;
+            };
             if (target.model) {
-                doc = await target.model.findByIdAndUpdate(
-                    id,
-                    { status: isApp ? (disabled ? 'banned' : 'active') : (disabled ? 'disabled' : 'active') },
-                    { new: true }
-                );
+                doc = await target.model.findByIdAndUpdate(id, patchFor(isApp), { new: true });
             } else {
-                doc = await WebUserModel.findByIdAndUpdate(
-                    id,
-                    { status: disabled ? 'disabled' : 'active' },
-                    { new: true }
-                );
+                doc = await WebUserModel.findByIdAndUpdate(id, patchFor(false), { new: true });
                 if (!doc && AppUserModel) {
-                    doc = await AppUserModel.findByIdAndUpdate(
-                        id,
-                        { status: disabled ? 'banned' : 'active' },
-                        { new: true }
-                    );
+                    doc = await AppUserModel.findByIdAndUpdate(id, patchFor(true), { new: true });
                     isApp = !!doc;
                 }
             }

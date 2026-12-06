@@ -15,6 +15,9 @@ const mongoose = require('mongoose');
 
 const WebUserSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true, index: true, lowercase: true, trim: true },
+    // ADMIN USER EDIT (2026-12-06): display name the admin can set from
+    // the panel's Edit modal (web accounts had no name field before).
+    name: { type: String, default: '', trim: true, maxlength: 100 },
     // SECURITY: never returned by default — must be explicitly selected.
     passwordHash: { type: String, required: true, select: false },
     status: { type: String, enum: ['active', 'disabled'], default: 'active' },

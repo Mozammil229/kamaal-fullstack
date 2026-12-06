@@ -180,6 +180,7 @@ async function updateUser(req, res) {
     await connectToDatabase();
     const {
         username,
+        name,
         credits,
         creditAction, // 'set', 'add', 'deduct'
         isPro,
@@ -234,6 +235,15 @@ async function updateUser(req, res) {
     if (customPrompt !== undefined && typeof customPrompt === 'string' && customPrompt.length > 4000) {
         return res.status(400).json({ success: false, error: 'Custom prompt is too long (max 4000 chars).' });
     }
+    // ADMIN USER EDIT (2026-12-06): display name from the panel's Edit
+    // modal. Validated before touching the document, like the rest.
+    let cleanName = undefined;
+    if (name !== undefined) {
+        if (typeof name !== 'string' || name.trim().length > 100) {
+            return res.status(400).json({ success: false, error: 'Name must be a string of at most 100 characters.' });
+        }
+        cleanName = name.trim();
+    }
 
     try {
         const user = await User.findOne({ username });
@@ -259,6 +269,7 @@ async function updateUser(req, res) {
             }
         }
 
+        if (cleanName !== undefined) set.name = cleanName;
         if (isPro !== undefined) set.isPro = Boolean(isPro);
         if (mappedPlan !== null) set.proPlan = mappedPlan;
         if (planExpiry !== undefined) set.planExpiry = planExpiry;
