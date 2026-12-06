@@ -167,7 +167,11 @@ test('F4: no raw e.message/err.message reaches a response body except controlled
             if (!/(?:^|[^A-Za-z0-9_])(e|err|error)\.message/.test(line)) return;
             if (line.includes('serverError(')) return;
             // Controlled throws only (same markers as the F-11 test above).
-            const controlled = line.includes("|| 'Password error.'") || line.includes('KEY_ERROR');
+            // ZD-BE-04 (2026-12-06): the password/key sites now gate on
+            // intentional-error markers (`e.status ? e.message`,
+            // `e.code ? e.message`) — stricter than the old `||` fallback.
+            const controlled = line.includes("|| 'Password error.'") || line.includes('KEY_ERROR')
+                || line.includes('e.status ? e.message') || line.includes('e.code ? e.message');
             assert.ok(controlled, `raw exception text in response at ${f}:${i + 1}: ${line.trim()}`);
         });
     }

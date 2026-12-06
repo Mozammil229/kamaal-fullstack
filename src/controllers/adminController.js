@@ -60,9 +60,12 @@ async function adminLogin(req, res) {
         );
 
         // 4D: ALSO set the admin JWT as an httpOnly cookie for the PWA
-        // admin panel (Path=/api/admin, 24h). The token in the body is
-        // kept byte-compatible for existing clients.
-        setCookie(res, req, ADMIN_COOKIE, sessionToken, '/api/admin', env.ADMIN_TOKEN_TTL_MS, true);
+        // admin panel (24h). The token in the body is kept
+        // byte-compatible for existing clients.
+        // ZD-AD-02 (2026-12-06): Path=/api (was /api/admin) so the
+        // panel's /api/web/admin/* calls also carry the cookie — the
+        // panel is cookie-only now (no localStorage token to steal).
+        setCookie(res, req, ADMIN_COOKIE, sessionToken, '/api', env.ADMIN_TOKEN_TTL_MS, true);
         // 4E F-02: ALSO set/rotate the double-submit CSRF cookie, so
         // admin sessions have a CSRF value for the guard (which now
         // enforces on the admin cookie too). Same helper as user login:
@@ -89,6 +92,9 @@ async function adminLogout(req, res) {
     if (rawToken && typeof rawToken === 'string') {
         await revokeToken(rawToken.trim(), 'admin_logout');
     }
+    clearCookie(res, req, ADMIN_COOKIE, '/api', true);
+    // ZD-AD-02: also clear the pre-fix Path=/api/admin cookie so a
+    // stale one cannot linger in the browser after logout.
     clearCookie(res, req, ADMIN_COOKIE, '/api/admin', true);
     return res.json({ success: true, message: 'Logged out.' });
 }
@@ -527,24 +533,47 @@ async function reviewPayment(req, res) {
         }
 
         if (approve) {
-            // BH-6 FIX: creditsToAdd is REQUIRED and explicit — the old
-            // fallback `|| proof.requestedCredits` granted client-influenced
-            // amounts when the admin omitted the field.
-            const grantedCredits = Number(creditsToAdd);
-            if (!Number.isFinite(grantedCredits) || grantedCredits <= 0) {
-                return res.status(400).json({ success: false, error: 'creditsToAdd (positive number) is required to approve.' });
+            // ZD-AD-01 (2026-12-06): the grant is RE-DERIVED server-side
+            // from the proof's package. requestedPlan/requestedCredits
+            // were set server-side at submission from PLAN_PACKAGES
+            // (creditController.submitPaymentProof) — never by the client.
+            // A client-sent creditsToAdd/setPlan that disagrees with the
+            // proof's package is REJECTED (400, proof stays pending)
+            // instead of silently granting the wrong amount — the old
+            // panel hardcoded 1000/MONTHLY for every proof. Deliberate
+            // admin overrides go through the user Edit endpoint, not the
+            // money button. (Supersedes BH-6's "creditsToAdd required":
+            // the derived value is the server truth either way.)
+            const { PLAN_PACKAGES } = require('./creditController');
+            const pkg = PLAN_PACKAGES[String(proof.requestedPlan || '').toUpperCase()];
+            const derivedCredits = pkg ? pkg.credits : Number(proof.requestedCredits);
+            if (!Number.isFinite(derivedCredits) || derivedCredits <= 0) {
+                return res.status(400).json({ success: false, error: 'This proof has no valid package credits. Reject it, or adjust the user via Edit.' });
             }
+            if (creditsToAdd !== undefined && creditsToAdd !== null && Number(creditsToAdd) !== derivedCredits) {
+                return res.status(400).json({ success: false, error: `Grant mismatch: this proof's package (${proof.requestedPlan}) grants ${derivedCredits} credits, not ${creditsToAdd}. Nothing was granted.` });
+            }
+            const grantedCredits = derivedCredits;
             // v91 (BugHunter DB P0-2): the plan vocabulary ('PRO'/'VIP'/
             // 'LIFETIME') was assigned raw to the strict proPlan enum — the
             // save threw ValidationError on EVERY default approval (500, proof
             // stuck pending). Map first, assign second.
             const { mapPlanToEnum, isCreditsOnlyPackage } = require('../services/planService');
             // OWNER PACKAGES (2026-12-04, BugHunter P2): a credit-bundle
-            // proof (CREDITS_10/CREDITS_100) approved WITHOUT an explicit
-            // setPlan grants credits ONLY — no isPro/proPlan/tier/expiry
-            // over-grant. An explicit admin setPlan still wins.
-            const creditsOnly = !setPlan && isCreditsOnlyPackage(proof.requestedPlan);
-            const grantedPlan = creditsOnly ? null : mapPlanToEnum(setPlan || proof.requestedPlan || 'PRO');
+            // proof (CREDITS_10/CREDITS_100) grants credits ONLY — no
+            // isPro/proPlan/tier/expiry over-grant.
+            const creditsOnly = isCreditsOnlyPackage(proof.requestedPlan);
+            const derivedPlan = creditsOnly ? null : mapPlanToEnum(proof.requestedPlan || 'PRO');
+            if (setPlan) {
+                // Accept the proof's own package name (what the panel
+                // sends) or any vocabulary mapping to the same enum plan.
+                const samePackage = String(setPlan).trim().toUpperCase() === String(proof.requestedPlan || '').trim().toUpperCase();
+                const sameEnum = !creditsOnly && mapPlanToEnum(setPlan) === derivedPlan;
+                if (!samePackage && !sameEnum) {
+                    return res.status(400).json({ success: false, error: `Grant mismatch: this proof's package is ${proof.requestedPlan}. Nothing was granted.` });
+                }
+            }
+            const grantedPlan = derivedPlan;
 
             // v91 (BugHunter backend F8 / DB P1-4): CLAIM the proof atomically
             // FIRST (status:'pending' guard) — two concurrent approves used

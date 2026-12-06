@@ -154,7 +154,9 @@ function createPasswordResetHandlers(deps = {}) {
         try {
             plainPassword = authController.maybeDecryptPassword(rawPassword, req.body.passwordEncrypted);
         } catch (e) {
-            return res.status(e.status || 500).json({ success: false, error: e.message || 'Password error.' });
+            // ZD-BE-04: only intentional errors (with .status) pass
+            // their message; anything unexpected stays generic.
+            return res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'Password error.' });
         }
         // Same minimum as register. Checked BEFORE the OTP attempt is
         // counted, so a too-short password never burns a code attempt.

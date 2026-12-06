@@ -20,8 +20,14 @@ const router = express.Router();
 const socialController = require('../controllers/socialController');
 const { authenticateUser } = require('../middleware/auth');
 const { upload } = require('../middleware/socialUpload');
+const { rateLimit } = require('../middleware/rateLimit');
 
 router.use(authenticateUser);
+
+// ZD-BE-06 (2026-12-06): general per-user bound on the social surface
+// (polling-friendly; the stricter 30/hr WRITE limit stays in
+// socialController). Keyed by username via the shared limiter.
+router.use(rateLimit({ windowMs: 60 * 1000, max: 600, message: 'Too many requests. Please slow down.' }));
 
 // threads
 router.get('/social/threads', socialController.listThreads);

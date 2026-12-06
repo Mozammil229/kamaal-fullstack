@@ -1409,7 +1409,12 @@
     </div>
 
     <script>
-        let adminAuthToken = localStorage.getItem('kammal_admin_token') || '';
+        // ZD-AD-02 (2026-12-06): cookie-only admin auth. The admin JWT
+        // lives ONLY in the httpOnly `kamaal_admin` cookie (set by
+        // POST /api/admin/login, Path=/api) — never in localStorage, so
+        // a stored-XSS cannot steal it. The `kammal_admin_authed` flag
+        // is NOT a credential; it only picks the first screen, and every
+        // data load 401s into logoutAdmin() when the cookie is gone.
         let allUsersData = [];
         let radarInterval = null;
         let selectedUser = null;
@@ -1426,11 +1431,10 @@
         }
 
         function getAuthHeaders() {
+            // ZD-AD-02: auth rides the httpOnly cookie (sent
+            // automatically same-origin); only the CSRF double-submit
+            // header is added here.
             const headers = { 'Content-Type': 'application/json' };
-            if (adminAuthToken) {
-                headers['Authorization'] = `Bearer ${adminAuthToken}`;
-                headers['x-admin-key'] = adminAuthToken;
-            }
             const csrf = getCsrfToken();
             if (csrf) headers['X-CSRF-Token'] = csrf;
             return headers;
@@ -1438,7 +1442,9 @@
 
         // Initialize Authentication on load
         window.addEventListener('DOMContentLoaded', () => {
-            if (localStorage.getItem('kammal_admin_authed') === 'true' && adminAuthToken) {
+            // Drop any pre-fix stored token (ZD-AD-02 cleanup).
+            localStorage.removeItem('kammal_admin_token');
+            if (localStorage.getItem('kammal_admin_authed') === 'true') {
                 showPanelChooser();
             }
         });
@@ -1456,9 +1462,10 @@
                     body: JSON.stringify({ username: user, password: pass })
                 });
                 const data = await res.json();
-                if (data.success && data.token) {
-                    adminAuthToken = data.token;
-                    localStorage.setItem('kammal_admin_token', adminAuthToken);
+                if (data.success) {
+                    // ZD-AD-02: the server set the httpOnly cookie; the
+                    // token in the body is deliberately NOT stored.
+                    localStorage.removeItem('kammal_admin_token');
                     localStorage.setItem('kammal_admin_authed', 'true');
                     document.getElementById('loginError').classList.add('hidden');
                     showPanelChooser();
@@ -1622,7 +1629,7 @@
                     ? '<span class="text-gray-500">—</span>'
                     : '<span class="text-white font-bold">' + Number(u.videosPatched).toLocaleString() + '</span>' + (u.videosEnhanced4K ? '<div class="text-[10px] text-gray-500">+' + Number(u.videosEnhanced4K).toLocaleString() + ' 4K</div>' : '');
                 return '<tr>' +
-                    '<td class="px-4 py-3"><input type="checkbox" class="accent-red-400 w-4 h-4 align-middle" ' + (selectedWebUsers.has(webUserKey(u.id, source)) ? 'checked ' : '') + 'onchange="toggleWebUserSelected(\'' + u.id + '\', \'' + source + '\', this.checked)"></td>' +
+                    '<td class="px-4 py-3"><input type="checkbox" class="accent-red-400 w-4 h-4 align-middle" ' + (selectedWebUsers.has(webUserKey(u.id, source)) ? 'checked ' : '') + 'onchange="toggleWebUserSelected(' + q(u.id) + ', ' + q(source) + ', this.checked)"></td>' +
                     '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + via + '</td>' +
                     '<td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (disabled ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300') + '">' + (disabled ? 'DISABLED' : 'ACTIVE') + '</span></td>' +
                     '<td class="px-4 py-3">' + creditsCell + '</td>' +
@@ -1631,10 +1638,10 @@
                     '<td class="px-4 py-3">' + webUserPaymentsCell(u) + '</td>' +
                     '<td class="px-4 py-3 text-gray-400"><div>' + escapeHtml(created) + '</div><div class="text-[10px] text-gray-500">last login: ' + escapeHtml(lastLogin) + '</div></td>' +
                     '<td class="px-4 py-3 text-right whitespace-nowrap">' +
-                        '<button onclick="openWebUserEdit(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-cyan-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-cyan-300 font-bold transition border border-cyan-500/30 mr-1"><i class="fa-solid fa-pen-to-square mr-1"></i>Edit</button>' +
-                        '<button onclick="openSetPasswordModal(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-sky-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-sky-300 font-bold transition border border-sky-500/30 mr-1">Set password</button>' +
-                        '<button onclick="setWebUserDisabled(\'' + u.id + '\', ' + (!disabled) + ', \'' + source + '\')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
-                        '<button onclick="deleteWebUser(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
+                        '<button onclick="openWebUserEdit(' + q(u.id) + ', ' + q(source) + ')" class="glass-card hover:bg-cyan-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-cyan-300 font-bold transition border border-cyan-500/30 mr-1"><i class="fa-solid fa-pen-to-square mr-1"></i>Edit</button>' +
+                        '<button onclick="openSetPasswordModal(' + q(u.id) + ', ' + q(source) + ')" class="glass-card hover:bg-sky-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-sky-300 font-bold transition border border-sky-500/30 mr-1">Set password</button>' +
+                        '<button onclick="setWebUserDisabled(' + q(u.id) + ', ' + (!disabled) + ', ' + q(source) + ')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
+                        '<button onclick="deleteWebUser(' + q(u.id) + ', ' + q(source) + ')" class="glass-card hover:bg-red-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-red-300 font-bold transition border border-red-500/30">Delete</button>' +
                     '</td></tr>';
             }).join('');
             syncWebUserSelectionUI(rows);
@@ -1978,7 +1985,7 @@
                 const data = await res.json();
                 if (data.success && data.telemetry) {
                     const t = data.telemetry;
-                    document.getElementById('statActiveUsers').innerHTML = `<span>${t.radarActiveUsers}</span> <span class="text-xs px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-normal">Now</span>`;
+                    document.getElementById('statActiveUsers').innerHTML = `<span>${Number(t.radarActiveUsers || 0)}</span> <span class="text-xs px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-normal">Now</span>`;
                     document.getElementById('statTotalUsers').innerText = t.totalUsers;
                     document.getElementById('statVipUsers').innerText = t.vipUsers;
                     document.getElementById('statPendingPayments').innerText = t.pendingPayments;
@@ -2023,23 +2030,26 @@
                 return;
             }
 
+            // ZD-AD-02 (2026-12-06): every user-controlled value is
+            // escaped — escapeHtml for HTML text/attributes, q() for
+            // JS-string arguments inside onclick attributes.
             tbody.innerHTML = users.map(u => `
                 <tr class="hover:bg-gray-900/40 transition">
                     <td class="p-3.5">
                         <div class="flex items-center space-x-2">
                             <span class="w-7 h-7 rounded-lg bg-gray-800 text-gray-300 flex items-center justify-center font-bold text-xs uppercase">
-                                ${u.username.slice(0, 2)}
+                                ${escapeHtml(String(u.username || '').slice(0, 2))}
                             </span>
                             <div>
-                                <span class="font-bold text-white block">@${u.username}</span>
-                                <span class="text-[10px] text-gray-400 font-mono">${u.phone || u.email || 'No phone'}</span>
+                                <span class="font-bold text-white block">@${escapeHtml(u.username)}</span>
+                                <span class="text-[10px] text-gray-400 font-mono">${escapeHtml(u.phone || u.email || 'No phone')}</span>
                             </div>
                         </div>
                     </td>
                     <td class="p-3.5 font-mono text-[11px]">
                         ${u.deviceId ? `
-                            <span class="text-emerald-400" title="${u.deviceId}">
-                                <i class="fa-solid fa-lock text-xs mr-1"></i> ${u.deviceId.slice(0, 8)}...
+                            <span class="text-emerald-400" title="${escapeHtml(u.deviceId)}">
+                                <i class="fa-solid fa-lock text-xs mr-1"></i> ${escapeHtml(String(u.deviceId).slice(0, 8))}...
                             </span>
                         ` : `
                             <span class="text-gray-500"><i class="fa-solid fa-lock-open mr-1"></i> None</span>
@@ -2047,18 +2057,18 @@
                     </td>
                     <td class="p-3.5">
                         <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${u.credits > 10 ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-gray-800 text-gray-300'}">
-                            ⚡ ${u.credits}
+                            ⚡ ${Number(u.credits || 0).toLocaleString()}
                         </span>
                     </td>
                     <td class="p-3.5">
                         <span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold ${u.isPro ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-gray-800 text-gray-400'}">
-                            ${u.isPro ? '👑 ' + (u.proPlan || 'VIP') : 'Free Trial'}
+                            ${u.isPro ? '👑 ' + escapeHtml(u.proPlan || 'VIP') : 'Free Trial'}
                         </span>
                         ${u.betaMember ? `
                         <span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-teal-500/20 text-teal-300 border border-teal-500/30 ml-1">
                             Beta
                         </span>` : ``}
-                        <span class="text-[10px] text-gray-500 block mt-0.5">${u.planExpiry || 'Lifetime'}</span>
+                        <span class="text-[10px] text-gray-500 block mt-0.5">${escapeHtml(u.planExpiry || 'Lifetime')}</span>
                     </td>
                     <td class="p-3.5">
                         ${u.status === 'banned' ? `
@@ -2072,16 +2082,16 @@
                         `}
                     </td>
                     <td class="p-3.5 text-right">
-                        <button onclick="quickNotifyUser('${u.username}')" class="bg-amber-500/20 hover:bg-amber-500/40 text-amber-300 border border-amber-500/40 px-2 py-1 rounded-lg font-bold text-xs transition mr-1" title="Send direct message">
+                        <button onclick="quickNotifyUser(${q(u.username)})" class="bg-amber-500/20 hover:bg-amber-500/40 text-amber-300 border border-amber-500/40 px-2 py-1 rounded-lg font-bold text-xs transition mr-1" title="Send direct message">
                             <i class="fa-solid fa-bell"></i>
                         </button>
-                        <button onclick="openUserModal('${u.username}')" class="bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 border border-sky-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition">
+                        <button onclick="openUserModal(${q(u.username)})" class="bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 border border-sky-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition">
                             <i class="fa-solid fa-pen-to-square mr-1"></i> Edit
                         </button>
-                        <button onclick="openSetPasswordModal('${u._id}', 'app')" class="bg-violet-500/20 hover:bg-violet-500/40 text-violet-300 border border-violet-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Set a new password for this user">
+                        <button onclick="openSetPasswordModal(${q(u._id)}, 'app')" class="bg-violet-500/20 hover:bg-violet-500/40 text-violet-300 border border-violet-500/40 px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Set a new password for this user">
                             <i class="fa-solid fa-key mr-1"></i> Password
                         </button>
-                        <button onclick="toggleBeta('${u.username}', ${u.betaMember ? 'false' : 'true'})" class="${u.betaMember ? 'bg-gray-700/40 hover:bg-rose-500/30 text-gray-300 hover:text-rose-300 border border-gray-600/40' : 'bg-teal-500/20 hover:bg-teal-500/40 text-teal-300 border border-teal-500/40'} px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Beta membership (Story Video XML features)">
+                        <button onclick="toggleBeta(${q(u.username)}, ${u.betaMember ? 'false' : 'true'})" class="${u.betaMember ? 'bg-gray-700/40 hover:bg-rose-500/30 text-gray-300 hover:text-rose-300 border border-gray-600/40' : 'bg-teal-500/20 hover:bg-teal-500/40 text-teal-300 border border-teal-500/40'} px-2.5 py-1 rounded-lg font-bold text-xs transition ml-1" title="Beta membership (Story Video XML features)">
                             ${u.betaMember ? 'Remove Beta' : 'Approve Beta'}
                         </button>
                     </td>
@@ -2290,11 +2300,11 @@
                     container.innerHTML = data.transactions.map(t => `
                         <div class="p-3 bg-gray-900 rounded-xl border border-gray-800 flex items-center justify-between">
                             <div>
-                                <span class="font-bold text-white">${t.description || t.type}</span>
-                                <span class="text-[10px] text-gray-400 block">${new Date(t.createdAt).toLocaleString()} • Admin: ${t.adminUser || 'Master'}</span>
+                                <span class="font-bold text-white">${escapeHtml(t.description || t.type || '')}</span>
+                                <span class="text-[10px] text-gray-400 block">${escapeHtml(new Date(t.createdAt).toLocaleString())} • Admin: ${escapeHtml(t.adminUser || 'Master')}</span>
                             </div>
                             <span class="px-2.5 py-1 rounded-lg font-mono text-xs font-bold ${t.creditsChange > 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
-                                ${t.creditsChange > 0 ? '+' : ''}${t.creditsChange} (Bal: ${t.newBalance})
+                                ${t.creditsChange > 0 ? '+' : ''}${Number(t.creditsChange || 0)} (Bal: ${Number(t.newBalance || 0)})
                             </span>
                         </div>
                     `).join('');
@@ -2302,7 +2312,7 @@
                     container.innerHTML = '<div class="text-center text-gray-500 py-6">No credit adjustments recorded for this user yet.</div>';
                 }
             } catch (e) {
-                container.innerHTML = `<div class="text-rose-400 py-4 text-center">Error: ${e.message}</div>`;
+                container.innerHTML = `<div class="text-rose-400 py-4 text-center">Error: ${escapeHtml(e.message)}</div>`;
             }
         }
 
@@ -2696,30 +2706,30 @@
                 container.innerHTML = data.proofs.map(p => `
                     <div class="glass-card p-4 rounded-2xl border ${p.status === 'pending' ? 'border-amber-500/40' : 'border-gray-800'}">
                         <div class="flex items-center justify-between mb-2">
-                            <span class="font-bold text-white">@${p.username}</span>
+                            <span class="font-bold text-white">@${escapeHtml(p.username)}</span>
                             <span class="px-2 py-0.5 rounded text-[10px] uppercase font-black ${p.status === 'approved' ? 'bg-emerald-500/20 text-emerald-400' : p.status === 'rejected' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'}">
-                                ${p.status}
+                                ${escapeHtml(p.status)}
                             </span>
                         </div>
                         ${p.userName ? `<p class="text-xs text-gray-400">Name: <strong class="text-gray-200">${escapeHtml(p.userName)}</strong></p>` : ''}
-                        <p class="text-xs text-gray-300">Package: <strong class="text-sky-300">${escapeHtml(p.requestedPlan || '')}</strong>${p.requestedCredits ? ` <span class="text-gray-400">(${p.requestedCredits} credits)</span>` : ''}</p>
-                        <p class="text-xs text-gray-300">Method: <strong class="uppercase text-emerald-400">${p.method}</strong></p>
-                        <p class="text-xs text-gray-300">Amount: <strong>PKR ${p.amount}</strong></p>
-                        <p class="text-xs text-gray-300 font-mono">TxID: <span class="text-sky-300">${p.transactionId}</span></p>
-                        <p class="text-[10px] text-gray-500">${p.createdAt ? new Date(p.createdAt).toLocaleString() : ''}</p>
+                        <p class="text-xs text-gray-300">Package: <strong class="text-sky-300">${escapeHtml(p.requestedPlan || '')}</strong>${p.requestedCredits ? ` <span class="text-gray-400">(${Number(p.requestedCredits)} credits)</span>` : ''}</p>
+                        <p class="text-xs text-gray-300">Method: <strong class="uppercase text-emerald-400">${escapeHtml(p.method || '')}</strong></p>
+                        <p class="text-xs text-gray-300">Amount: <strong>PKR ${Number(p.amount || 0)}</strong></p>
+                        <p class="text-xs text-gray-300 font-mono">TxID: <span class="text-sky-300">${escapeHtml(p.transactionId || '')}</span></p>
+                        <p class="text-[10px] text-gray-500">${p.createdAt ? escapeHtml(new Date(p.createdAt).toLocaleString()) : ''}</p>
                         ${p.hasScreenshot ? `
-                            <button onclick="viewScreenshot('${p._id}', this)" class="mt-2 w-full bg-sky-600/80 hover:bg-sky-500 text-white font-bold py-1.5 rounded-xl text-xs">
+                            <button onclick="viewScreenshot(${q(p._id)}, this)" class="mt-2 w-full bg-sky-600/80 hover:bg-sky-500 text-white font-bold py-1.5 rounded-xl text-xs">
                                 View Screenshot
                             </button>
-                            <div id="shot-${p._id}" class="hidden mt-2"></div>
+                            <div id="shot-${escapeHtml(p._id)}" class="hidden mt-2"></div>
                         ` : (p.screenshotState === 'expired' ? `<p class="text-xs mt-2 text-gray-500">Screenshot expired (auto-deleted after 2 days)</p>` : (p.screenshotUrl ? `<p class="text-xs mt-2"><a href="${escapeHtml(p.screenshotUrl)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : ''))}
 
                         ${p.status === 'pending' ? `
                             <div class="flex space-x-2 mt-4">
-                                <button onclick="reviewPayment('${p._id}', true, 1000, 'MONTHLY')" class="w-1/2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 rounded-xl text-xs">
-                                    Approve VIP
+                                <button onclick="reviewPayment(${q(p._id)}, true, ${Number(p.requestedCredits) || 0}, ${q(p.requestedPlan || '')}, ${q(p.username || '')}, ${Number(p.amount) || 0})" class="w-1/2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 rounded-xl text-xs">
+                                    Approve
                                 </button>
-                                <button onclick="reviewPayment('${p._id}', false)" class="w-1/2 bg-rose-600 hover:bg-rose-500 text-white font-bold py-2 rounded-xl text-xs">
+                                <button onclick="reviewPayment(${q(p._id)}, false)" class="w-1/2 bg-rose-600 hover:bg-rose-500 text-white font-bold py-2 rounded-xl text-xs">
                                     Reject
                                 </button>
                             </div>
@@ -2746,7 +2756,7 @@
                 });
                 const data = await res.json();
                 if (data.success && data.screenshotData) {
-                    box.innerHTML = '<img src="' + data.screenshotData + '" alt="Payment screenshot" class="w-full rounded-xl border border-gray-700">';
+                    box.innerHTML = '<img src="' + escapeHtml(data.screenshotData) + '" alt="Payment screenshot" class="w-full rounded-xl border border-gray-700">';
                     box.classList.remove('hidden');
                     if (btn) btn.textContent = 'Hide Screenshot';
                 } else {
@@ -2759,7 +2769,16 @@
             }
         }
 
-        async function reviewPayment(proofId, approve, credits, plan) {
+        async function reviewPayment(proofId, approve, credits, plan, username, amount) {
+            // ZD-AD-01 (2026-12-06): approve grants the proof's OWN
+            // package (server re-derives + rejects mismatches). Confirm
+            // with the exact grant before any money moves.
+            if (approve) {
+                const grantText = `Approve PKR ${amount} payment from @${username}?\n\nGrant: ${credits} credits${plan ? ' + ' + plan + ' plan' : ''}\n\nThe server grants exactly this proof's package.`;
+                if (!(await adminConfirm(grantText, 'Approve'))) return;
+            } else {
+                if (!(await adminConfirm(`Reject this payment proof from @${username || 'user'}?`, 'Reject'))) return;
+            }
             try {
                 const res = await fetch('/api/admin/payments/review', {
                     method: 'POST',
@@ -2788,6 +2807,14 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        }
+
+        // ZD-AD-02 (2026-12-06): safe JS-string literal for inline
+        // onclick="fn(...)" attributes. JSON.stringify produces a valid
+        // JS string; escapeHtml then makes it attribute-safe. Use q(x)
+        // (no surrounding quotes) instead of '${x}' for user data.
+        function q(s) {
+            return escapeHtml(JSON.stringify(String(s == null ? '' : s)));
         }
 
         async function loadCrashReports() {
@@ -2890,7 +2917,7 @@
                 if (data.success) {
                     const box = document.getElementById('generatedKeysBox');
                     box.classList.remove('hidden');
-                    box.innerHTML = data.keys.map(k => `<div>${k}</div>`).join('');
+                    box.innerHTML = data.keys.map(k => `<div>${escapeHtml(k)}</div>`).join('');
                     alert(`Generated ${data.count} keys successfully!`);
                     loadKeysVault();
                 } else {
@@ -2911,11 +2938,11 @@
                     vault.innerHTML = data.keys.map(k => `
                         <div class="p-2.5 bg-gray-900 rounded-xl border ${k.isUsed ? 'border-gray-800 opacity-60' : 'border-indigo-500/40'} flex items-center justify-between">
                             <div>
-                                <span class="font-mono text-white font-bold">${k.key}</span>
-                                <span class="text-[10px] text-gray-400 block">${k.credits} Credits • ${k.plan}</span>
+                                <span class="font-mono text-white font-bold">${escapeHtml(k.key)}</span>
+                                <span class="text-[10px] text-gray-400 block">${Number(k.credits || 0)} Credits • ${escapeHtml(k.plan || '')}</span>
                             </div>
                             <span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold ${k.isUsed ? 'bg-gray-800 text-gray-400' : 'bg-emerald-500/20 text-emerald-400'}">
-                                ${k.isUsed ? `Used by @${k.usedBy || 'user'}` : 'Unused'}
+                                ${k.isUsed ? `Used by @${escapeHtml(k.usedBy || 'user')}` : 'Unused'}
                             </span>
                         </div>
                     `).join('');
@@ -2923,7 +2950,7 @@
                     vault.innerHTML = '<div class="text-center text-gray-500 py-6">No keys in database yet.</div>';
                 }
             } catch (e) {
-                vault.innerHTML = `<div class="text-rose-400 py-4 text-center">Error loading vault: ${e.message}</div>`;
+                vault.innerHTML = `<div class="text-rose-400 py-4 text-center">Error loading vault: ${escapeHtml(e.message)}</div>`;
             }
         }
 
@@ -3020,7 +3047,7 @@
                                     <span class="text-[10px] text-gray-400 block">Used ${k.usageCount}×${k.lastUsedAt ? ' • last ' + new Date(k.lastUsedAt).toLocaleString() : ''}</span>
                                 </div>
                                 ${k.status === 'active'
-                                    ? `<button onclick="apkRevokeProvider('${k.id}')" class="shrink-0 px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">Revoke</button>`
+                                    ? `<button onclick="apkRevokeProvider(${q(k.id)})" class="shrink-0 px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">Revoke</button>`
                                     : `<span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-gray-800 text-gray-400">Revoked</span>`}
                             </div>`).join('');
                     }
@@ -3046,9 +3073,9 @@
                             </div>
                             <div class="flex items-center gap-2">
                                 <input type="text" placeholder="@username" value="${apkEsc(k.ownerUsername)}" id="apkAttach-${apkEsc(k.id)}" class="w-32 bg-gray-950 border border-gray-700 rounded-lg px-2 py-1.5 text-[11px] text-white">
-                                <button onclick="apkAttachKamaal('${apkEsc(k.id)}')" class="px-2 py-1.5 rounded-lg bg-violet-500/20 text-violet-300 text-[11px] font-bold">Attach</button>
+                                <button onclick="apkAttachKamaal(${q(k.id)})" class="px-2 py-1.5 rounded-lg bg-violet-500/20 text-violet-300 text-[11px] font-bold">Attach</button>
                                 ${k.status === 'active'
-                                    ? `<button onclick="apkRevokeKamaal('${apkEsc(k.id)}')" class="px-2 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">Revoke</button>`
+                                    ? `<button onclick="apkRevokeKamaal(${q(k.id)})" class="px-2 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">Revoke</button>`
                                     : `<span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-gray-800 text-gray-400">Revoked</span>`}
                             </div>
                         </div>`).join('');

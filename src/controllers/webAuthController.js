@@ -57,6 +57,15 @@ function validateWebEmail(email) {
     return typeof email === 'string' && EMAIL_RE.test(email.trim().toLowerCase());
 }
 
+// ZD-BE-03 (2026-12-06): logs must never carry a full email (PII in
+// platform logs). Mask to first char + domain: a***@example.com.
+function maskEmailForLog(email) {
+    const s = String(email || '');
+    const at = s.indexOf('@');
+    if (at <= 0) return '***';
+    return s[0] + '***@' + s.slice(at + 1);
+}
+
 function validateWebPassword(password) {
     return typeof password === 'string' && password.length >= MIN_PASSWORD_LEN;
 }
@@ -240,8 +249,8 @@ function createWebAuthHandlers(deps = {}) {
             }
             const passwordHash = bcrypt.hashSync(String(password), 10);
             const created = await WebUserModel.create({ email, passwordHash });
-            // Log email + outcome only — never the password or its hash.
-            console.log(`[web-auth] register ok email=${email}`);
+            // Log masked email + outcome only — never the password/hash.
+            console.log(`[web-auth] register ok email=${maskEmailForLog(email)}`);
             return res.status(201).json({ success: true, token: signWebToken(created), user: toSafeWebUser(created) });
         } catch (e) {
             console.error('[web-auth] register error:', e.message);
@@ -271,13 +280,13 @@ function createWebAuthHandlers(deps = {}) {
             let passwordOk = false;
             try { passwordOk = bcrypt.compareSync(String(password), hashToCheck); } catch (_) { passwordOk = false; }
             if (!user || user.status !== 'active' || !passwordOk) {
-                console.log(`[web-auth] login failed email=${email}`);
+                console.log(`[web-auth] login failed email=${maskEmailForLog(email)}`);
                 return res.status(401).json({ success: false, error: GENERIC_LOGIN_ERROR, errorCode: 'INVALID_CREDENTIALS' });
             }
             if (typeof user.save === 'function') {
                 try { user.lastLoginAt = new Date(); await user.save(); } catch (_) { /* last-login is best-effort */ }
             }
-            console.log(`[web-auth] login ok email=${email}`);
+            console.log(`[web-auth] login ok email=${maskEmailForLog(email)}`);
             return res.json({ success: true, token: signWebToken(user), user: toSafeWebUser(user) });
         } catch (e) {
             console.error('[web-auth] login error:', e.message);
@@ -432,7 +441,7 @@ function createWebAuthHandlers(deps = {}) {
             if (!doc) {
                 return res.status(404).json({ success: false, error: 'Web user not found.', errorCode: 'NOT_FOUND' });
             }
-            console.log(`[web-auth] deleted ${isApp ? 'app' : 'web'} user ${isApp ? `username=${doc.username}` : `email=${doc.email}`}`);
+            console.log(`[web-auth] deleted ${isApp ? 'app' : 'web'} user ${isApp ? `username=${doc.username}` : `email=${maskEmailForLog(doc.email)}`}`);
             return res.json({ success: true, message: 'Web user deleted.' });
         } catch (e) {
             console.error('[web-auth] delete error:', e.message);

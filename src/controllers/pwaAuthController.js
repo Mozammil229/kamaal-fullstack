@@ -135,7 +135,9 @@ function createPwaAuthHandlers(deps = {}) {
         try {
             plainPassword = authController.maybeDecryptPassword(password, req.body.passwordEncrypted);
         } catch (e) {
-            return res.status(e.status || 500).json({ success: false, error: e.message || 'Password error.' });
+            // ZD-BE-04: only intentional errors (with .status) pass
+            // their message; anything unexpected stays generic.
+            return res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'Password error.' });
         }
 
         if (!db.isConnected()) {

@@ -112,11 +112,46 @@ async function revokeProviderKey(req, res) {
     return res.json({ success: true, id: String(row._id), provider: row.provider, last4: row.keyLast4, status: 'revoked' });
 }
 
+// ---- ZD-BE-01 (2026-12-06): hash-only token storage ------------------
+// Rows issued before this fix stored the RAW token in publicId. Auth
+// (kamaalApiController.resolveKey) already looks up by tokenHash, so
+// those tokens keep working while we scrub: any row whose publicId
+// hashes to its own tokenHash IS a legacy plaintext row — replace its
+// publicId with a non-secret kid_ id and keep only tokenLast4. Bounded
+// + best-effort; runs on admin list/create and on the attach/revoke
+// dual-read below. No token is ever invalidated by the scrub.
+
+function rowLast4(row) {
+    if (row && row.tokenLast4) return String(row.tokenLast4);
+    // Legacy row not yet scrubbed: publicId still IS the token.
+    return String((row && row.publicId) || '').slice(-4);
+}
+
+async function scrubLegacyRow(row) {
+    if (!row) return row;
+    const pid = String(row.publicId || '');
+    if (!pid.startsWith('kml_')) return row;
+    if (apikeyCrypto.sha256(pid) !== row.tokenHash) return row;
+    row.tokenLast4 = pid.slice(-4);
+    row.publicId = apikeyCrypto.newPublicId();
+    await row.save();
+    return row;
+}
+
+async function scrubLegacyPublicIds() {
+    try {
+        const legacy = await KamaalApiKey.find({ publicId: /^kml_/ }).limit(500);
+        for (const row of legacy) await scrubLegacyRow(row);
+    } catch (_) { /* best-effort — retried on the next admin list/create */ }
+}
+
 // POST /api/admin/apikeys/kamaal-key  { ownerUsername?, tier? }
 // Issues a Kamaal API key (kml_...). The FULL token is returned ONCE here
-// and never again; only its SHA-256 hash is stored.
+// and never again; only its SHA-256 hash + last4 are stored. publicId is
+// a random NON-SECRET row id (kid_...), never the token (ZD-BE-01).
 async function createKamaalKey(req, res) {
     await connectToDatabase();
+    await scrubLegacyPublicIds();
     const { ownerUsername, tier } = req.body || {};
     const cleanTier = TIERS.includes(tier) ? tier : 'basic';
     const owner = String(ownerUsername || '').trim().slice(0, 100);
@@ -126,8 +161,9 @@ async function createKamaalKey(req, res) {
         token = apikeyCrypto.newKmlId();
         try {
             created = await KamaalApiKey.create({
-                publicId: token,
+                publicId: apikeyCrypto.newPublicId(),
                 tokenHash: apikeyCrypto.sha256(token),
+                tokenLast4: token.slice(-4),
                 ownerUsername: owner,
                 tier: cleanTier,
                 createdBy: adminName(req)
@@ -143,7 +179,7 @@ async function createKamaalKey(req, res) {
     return res.json({
         success: true,
         token,
-        publicId: token,
+        publicId: created.publicId,
         last4: apikeyCrypto.maskLast4(token),
         ownerUsername: owner,
         tier: cleanTier
@@ -151,19 +187,20 @@ async function createKamaalKey(req, res) {
 }
 
 // GET /api/admin/apikeys/kamaal-keys
-// List issued keys: last4 only. NEVER token, tokenHash, or the full
-// publicId — publicId IS the token, so the list exposes only a Mongo
-// row id (for attach/revoke) and a masked display id.
+// List issued keys: last4 only. NEVER token or tokenHash. publicId is a
+// non-secret row id since ZD-BE-01; the list still exposes only the
+// Mongo row id (for attach/revoke) and a masked display id.
 async function listKamaalKeys(req, res) {
     await connectToDatabase();
     try {
+        await scrubLegacyPublicIds();
         const rows = await KamaalApiKey.find().sort({ createdAt: -1 }).limit(200).lean();
         return res.json({
             success: true,
             keys: rows.map(r => ({
                 id: String(r._id),
-                displayId: 'kml_****' + String(r.publicId).slice(-4),
-                last4: apikeyCrypto.maskLast4(r.publicId),
+                displayId: 'kml_****' + rowLast4(r),
+                last4: '****' + rowLast4(r),
                 ownerUsername: r.ownerUsername || '',
                 tier: r.tier,
                 status: r.status,
@@ -177,14 +214,19 @@ async function listKamaalKeys(req, res) {
     }
 }
 
-// Resolve a kml_ row for attach/revoke: by Mongo row id (what the admin
-// UI has) or by full publicId token (admin pasting the once-shown token).
+// Resolve a kml_ row for attach/revoke. Dual-read (ZD-BE-01 transition):
+// by Mongo row id (what the admin UI has), by the non-secret publicId,
+// by tokenHash (admin pasting the once-shown token), or by a legacy
+// publicId that still IS the token (scrubbed on the spot when found).
 async function findKamaalRow({ id, publicId }) {
     if (id && /^[0-9a-fA-F]{24}$/.test(String(id))) {
         return KamaalApiKey.findById(id);
     }
     if (publicId) {
-        return KamaalApiKey.findOne({ publicId: String(publicId) });
+        const value = String(publicId);
+        const byPublicId = await KamaalApiKey.findOne({ publicId: value });
+        if (byPublicId) return scrubLegacyRow(byPublicId);
+        return KamaalApiKey.findOne({ tokenHash: apikeyCrypto.sha256(value) });
     }
     return null;
 }
@@ -206,8 +248,8 @@ async function attachKamaalKey(req, res) {
     if (!row) return res.status(404).json({ success: false, error: 'Kamaal API key not found.' });
     row.ownerUsername = owner;
     await row.save();
-    await audit(adminName(req), 'apikey.kamaal_key.attach', `${String(row.publicId).slice(-4)}:${owner}`);
-    return res.json({ success: true, id: String(row._id), displayId: 'kml_****' + String(row.publicId).slice(-4), last4: apikeyCrypto.maskLast4(row.publicId), ownerUsername: owner, tier: row.tier, status: row.status });
+    await audit(adminName(req), 'apikey.kamaal_key.attach', `${rowLast4(row)}:${owner}`);
+    return res.json({ success: true, id: String(row._id), displayId: 'kml_****' + rowLast4(row), last4: '****' + rowLast4(row), ownerUsername: owner, tier: row.tier, status: row.status });
 }
 
 // POST /api/admin/apikeys/kamaal-key/revoke  { id | publicId }
@@ -220,8 +262,8 @@ async function revokeKamaalKey(req, res) {
     row.status = 'revoked';
     row.revokedAt = new Date();
     await row.save();
-    await audit(adminName(req), 'apikey.kamaal_key.revoke', `${String(row.publicId).slice(-4)}:${row.ownerUsername || 'unattached'}`);
-    return res.json({ success: true, id: String(row._id), displayId: 'kml_****' + String(row.publicId).slice(-4), last4: apikeyCrypto.maskLast4(row.publicId), status: 'revoked' });
+    await audit(adminName(req), 'apikey.kamaal_key.revoke', `${rowLast4(row)}:${row.ownerUsername || 'unattached'}`);
+    return res.json({ success: true, id: String(row._id), displayId: 'kml_****' + rowLast4(row), last4: '****' + rowLast4(row), status: 'revoked' });
 }
 
 module.exports = {

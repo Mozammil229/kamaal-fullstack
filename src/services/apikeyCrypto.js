@@ -99,6 +99,20 @@ function newKmlId() {
     return 'kml_' + out;
 }
 
+/**
+ * New NON-SECRET public id for a Kamaal API key row: kid_ + 16 random
+ * chars (ZD-BE-01, 2026-12-06). This is a plain row identifier — it is
+ * NOT derived from the token and grants nothing. The token itself is
+ * stored only as its SHA-256 hash (tokenHash) + last4 for display.
+ */
+function newPublicId() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const bytes = crypto.randomBytes(16);
+    let out = '';
+    for (let i = 0; i < 16; i++) out += chars[bytes[i] % chars.length];
+    return 'kid_' + out;
+}
+
 // ---- PANEL-STORED ENCRYPTION KEY (2026-11-08) -------------------------
 // The panel key is set from the admin panel (Generate server-side, or
 // paste 64 hex / base64-of-32). It is stored WRAPPED in MongoDB
@@ -240,7 +254,7 @@ function clearPanelKeyCache() {
 }
 
 module.exports = {
-    isConfigured, encryptValue, decryptValue, sha256, maskLast4, newKmlId,
+    isConfigured, encryptValue, decryptValue, sha256, maskLast4, newKmlId, newPublicId,
     parseKeyInput, getKeySource, ensurePanelKeyLoaded, storePanelKey,
     clearPanelKeyCache, wrapPanelKey, unwrapPanelKey
 };

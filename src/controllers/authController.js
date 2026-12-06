@@ -217,7 +217,9 @@ async function register(req, res) {
     try {
         plainPassword = maybeDecryptPassword(password, req.body.passwordEncrypted);
     } catch (e) {
-        return res.status(e.status || 500).json({ success: false, error: e.message || 'Password error.' });
+        // ZD-BE-04: only intentional errors (with .status) pass their
+        // message; anything unexpected stays generic.
+        return res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'Password error.' });
     }
     if (String(plainPassword).length < 8) {
         return res.status(400).json({ success: false, error: 'Password must be at least 8 characters.' });
@@ -427,7 +429,9 @@ async function login(req, res) {
     try {
         plainPassword = maybeDecryptPassword(password, req.body.passwordEncrypted);
     } catch (e) {
-        return res.status(e.status || 500).json({ success: false, error: e.message || 'Password error.' });
+        // ZD-BE-04: only intentional errors (with .status) pass their
+        // message; anything unexpected stays generic.
+        return res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'Password error.' });
     }
 
     const { isDbConnected } = require('../config/db');

@@ -3,11 +3,15 @@ const crypto = require('crypto');
 const router = express.Router();
 const donutController = require('../controllers/donutController');
 const { authenticateUser, requireAdminAuth } = require('../middleware/auth');
+const { rateLimit } = require('../middleware/rateLimit');
 const env = require('../config/env');
 
 // Donut feed routes (plan §3.4).
 // GET /api/donut/feed — cache-only, JWT (authenticateUser, D9 recommended).
-router.get('/donut/feed', authenticateUser, donutController.getFeed);
+// ZD-BE-06 (2026-12-06): per-user cap on the authed feed read. The
+// cron/admin refresh routes stay un-limited (secret/admin-gated).
+const donutFeedLimit = rateLimit({ windowMs: 60 * 1000, max: 120, message: 'Too many requests. Please slow down.' });
+router.get('/donut/feed', authenticateUser, donutFeedLimit, donutController.getFeed);
 
 // Refresh auth: EITHER the Vercel Cron secret OR admin auth.
 // Vercel Cron sends GET with `Authorization: Bearer <CRON_SECRET>` —

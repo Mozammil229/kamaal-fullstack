@@ -81,7 +81,9 @@ async function chat(req, res) {
     try {
         keyRow = await resolveKey(req);
     } catch (e) {
-        return res.status(e.status || 401).json({ success: false, code: e.code || 'KEY_ERROR', error: e.message });
+        // ZD-BE-04: resolveKey errors are intentional (carry .code);
+        // anything else stays generic — never echo internals.
+        return res.status(e.status || 401).json({ success: false, code: e.code || 'KEY_ERROR', error: e.code ? e.message : 'Invalid API key.' });
     }
 
     const tier = req.body?.tier === 'advance' || (req.body?.tier !== 'basic' && keyRow.tier === 'advance')
@@ -163,7 +165,9 @@ async function status(req, res) {
     try {
         keyRow = await resolveKey(req);
     } catch (e) {
-        return res.status(e.status || 401).json({ success: false, code: e.code || 'KEY_ERROR', error: e.message });
+        // ZD-BE-04: resolveKey errors are intentional (carry .code);
+        // anything else stays generic — never echo internals.
+        return res.status(e.status || 401).json({ success: false, code: e.code || 'KEY_ERROR', error: e.code ? e.message : 'Invalid API key.' });
     }
     let creditsRemaining = null;
     try {

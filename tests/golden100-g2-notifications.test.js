@@ -224,9 +224,12 @@ describe('GOLDEN-100 G2 WhatsApp notifications', () => {
 
     it('payment approve → payment_approved; reject → payment_rejected', async () => {
         const { username, phone } = await makeUser();
+        // ZD-AD-01 (2026-12-06): the approve grant is re-derived from
+        // the proof's package — use a real 10-credit package proof so
+        // creditsToAdd:10 matches the derived grant.
         const proof1 = await PaymentProof.create({
             username, method: 'easypaisa', amount: 400, transactionId: `G2N-TX-${seq}-A`,
-            requestedPlan: 'PRO', status: 'pending'
+            requestedPlan: 'CREDITS_10', requestedCredits: 10, status: 'pending'
         });
         const approve = await adminCall('POST', '/api/admin/payments/review', {
             proofId: String(proof1._id), approve: true, creditsToAdd: 10

@@ -303,7 +303,9 @@ describe('admin cookie', () => {
         assert.ok(jar.kamaal_admin, 'admin cookie set');
         const byName = Object.fromEntries(login.setCookies.map((c) => [c.split(';')[0].split('=')[0], c]));
         assert.match(byName.kamaal_admin, /HttpOnly/i);
-        assert.match(byName.kamaal_admin, /Path=\/api\/admin/i);
+        // ZD-AD-02 (2026-12-06): Path=/api (was /api/admin) so the
+        // cookie-only panel's /api/web/admin/* calls authenticate too.
+        assert.match(byName.kamaal_admin, /Path=\/api(;|$)/i);
 
         // Cookie-only admin access (no header at all).
         const users = await call('GET', '/api/admin/users', { jar });
