@@ -1117,6 +1117,17 @@
         </header>
         <div class="mt-4 flex flex-col sm:flex-row gap-3">
             <input type="text" id="webUserSearchInput" oninput="renderWebUsers()" placeholder="Search by email or username..." class="flex-1 bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none">
+            <select id="webUserSourceFilter" onchange="renderWebUsers()" class="bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none" title="Account source">
+                <option value="all">All sources</option>
+                <option value="app">App / PWA only</option>
+                <option value="web">Web site only</option>
+            </select>
+            <select id="webUserPlanFilter" onchange="renderWebUsers()" class="bg-gray-900/90 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none" title="Plan">
+                <option value="all">All plans</option>
+                <option value="pro">Pro / paid plans</option>
+                <option value="free">Free only</option>
+                <option value="pending">Pending payment</option>
+            </select>
             <span id="webUsersCount" class="text-xs text-gray-400 self-center">—</span>
             <button id="webUsersDeleteSelectedBtn" onclick="deleteSelectedWebUsers()" disabled class="glass-card hover:bg-red-500/20 px-3 py-2 rounded-xl text-xs text-red-300 font-bold transition border border-red-500/30 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid fa-trash mr-1"></i> Delete selected (0)</button>
         </div>
@@ -1129,13 +1140,16 @@
                             <th class="px-4 py-3 font-bold w-10"><input type="checkbox" id="webUsersSelectAll" onchange="toggleSelectAllWebUsers(this.checked)" class="accent-red-400 w-4 h-4 align-middle" title="Select all visible"></th>
                             <th class="px-4 py-3 font-bold">Email</th>
                             <th class="px-4 py-3 font-bold">Status</th>
-                            <th class="px-4 py-3 font-bold">Created</th>
-                            <th class="px-4 py-3 font-bold">Last login</th>
+                            <th class="px-4 py-3 font-bold">Credits</th>
+                            <th class="px-4 py-3 font-bold">Plan</th>
+                            <th class="px-4 py-3 font-bold">Patches</th>
+                            <th class="px-4 py-3 font-bold">Payments</th>
+                            <th class="px-4 py-3 font-bold">Activity</th>
                             <th class="px-4 py-3 font-bold text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody id="webUsersTableBody" class="divide-y divide-gray-800/60 font-medium">
-                        <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">Loading web users...</td></tr>
+                        <tr><td colspan="9" class="px-4 py-8 text-center text-gray-500">Loading web users...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -1281,13 +1295,64 @@
             }
         }
 
+        // ADMIN USERS ENRICHMENT (2026-12-06): plan badge + payments cell
+        // helpers for the Site Admin list. Web accounts have no
+        // credits/plan/payments — shown as '—', never fake numbers.
+        function webUserPlanBadge(u) {
+            if (!u.planLabel) return '<span class="text-gray-500">—</span>';
+            const colors = {
+                'Lifetime': 'bg-yellow-500/20 text-yellow-300',
+                'Yearly': 'bg-violet-500/20 text-violet-300',
+                'Monthly': 'bg-sky-500/20 text-sky-300',
+                'Pro': 'bg-cyan-500/20 text-cyan-300',
+                'VIP': 'bg-fuchsia-500/20 text-fuchsia-300',
+                'Trial': 'bg-amber-500/20 text-amber-300',
+                'Free': 'bg-gray-500/20 text-gray-300'
+            };
+            let html = '<span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (colors[u.planLabel] || colors.Free) + '">' + escapeHtml(u.planLabel.toUpperCase()) + '</span>';
+            if (u.planExpired) {
+                html += '<div class="text-[10px] text-red-400 font-bold mt-1">EXPIRED</div>';
+            } else if (u.planExpiryDate) {
+                html += '<div class="text-[10px] text-gray-500 mt-1">till ' + escapeHtml(new Date(u.planExpiryDate).toLocaleDateString()) + '</div>';
+            } else if (u.planExpiry) {
+                html += '<div class="text-[10px] text-gray-500 mt-1">till ' + escapeHtml(u.planExpiry) + '</div>';
+            }
+            return html;
+        }
+
+        function webUserPaymentsCell(u) {
+            const p = u.payments;
+            if (!p) return '<span class="text-gray-500">—</span>';
+            let html = '<div class="text-white font-bold">Rs ' + Number(p.totalPaid || 0).toLocaleString() + ' paid</div>';
+            const bits = [];
+            if (p.approvedCount) bits.push(p.approvedCount + ' approved');
+            if (p.pendingCount) bits.push('<span class="text-amber-300 font-bold">' + p.pendingCount + ' pending</span>');
+            if (p.rejectedCount) bits.push(p.rejectedCount + ' rejected');
+            if (bits.length) html += '<div class="text-[10px] text-gray-400">' + bits.join(' · ') + '</div>';
+            if (p.lastPayment) {
+                const lp = p.lastPayment;
+                const when = lp.createdAt ? new Date(lp.createdAt).toLocaleDateString() : '';
+                html += '<div class="text-[10px] text-gray-500">last: Rs ' + Number(lp.amount || 0).toLocaleString() + ' ' + escapeHtml(lp.method || '') + ' (' + escapeHtml(lp.status || '') + ')' + (when ? ' ' + escapeHtml(when) : '') + '</div>';
+            }
+            return html;
+        }
+
         function renderWebUsers() {
             const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
-            const rows = allWebUsersData.filter(u => !q || (u.email || '').toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q));
+            const srcFilter = (document.getElementById('webUserSourceFilter') || {}).value || 'all';
+            const planFilter = (document.getElementById('webUserPlanFilter') || {}).value || 'all';
+            const rows = allWebUsersData.filter(u => {
+                if (q && !(u.email || '').toLowerCase().includes(q) && !(u.username || '').toLowerCase().includes(q)) return false;
+                if (srcFilter !== 'all' && (u.source === 'app' ? 'app' : 'web') !== srcFilter) return false;
+                if (planFilter === 'pro' && !(u.isPro || u.planLabel === 'Lifetime' || u.planLabel === 'VIP')) return false;
+                if (planFilter === 'free' && u.planLabel !== 'Free') return false;
+                if (planFilter === 'pending' && !(u.payments && u.payments.pendingCount > 0)) return false;
+                return true;
+            });
             document.getElementById('webUsersCount').innerText = rows.length + ' of ' + allWebUsersData.length + ' users';
             const body = document.getElementById('webUsersTableBody');
             if (!rows.length) {
-                body.innerHTML = '<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No users found.</td></tr>';
+                body.innerHTML = '<tr><td colspan="9" class="px-4 py-8 text-center text-gray-500">No users found.</td></tr>';
                 syncWebUserSelectionUI(rows);
                 return;
             }
@@ -1299,12 +1364,22 @@
                 const identity = u.email || (u.username ? '@' + u.username : '—');
                 const sub = u.email && u.username ? '<div class="text-[10px] text-gray-500">@' + escapeHtml(u.username) + '</div>' : '';
                 const tag = '<span class="px-1.5 py-0.5 rounded text-[9px] font-black ' + (source === 'app' ? 'bg-sky-500/20 text-sky-300' : 'bg-violet-500/20 text-violet-300') + '">' + source.toUpperCase() + '</span>';
+                const via = source === 'app' && u.registeredVia ? '<div class="text-[10px] text-gray-500">via ' + escapeHtml(u.registeredVia) + '</div>' : '';
+                const creditsCell = u.credits === null || u.credits === undefined
+                    ? '<span class="text-gray-500">—</span>'
+                    : '<span class="text-white font-black">' + Number(u.credits).toLocaleString() + '</span>' + (u.promoCredits ? '<div class="text-[10px] text-gray-500">' + Number(u.promoCredits).toLocaleString() + ' promo</div>' : '');
+                const patchesCell = u.videosPatched === null || u.videosPatched === undefined
+                    ? '<span class="text-gray-500">—</span>'
+                    : '<span class="text-white font-bold">' + Number(u.videosPatched).toLocaleString() + '</span>' + (u.videosEnhanced4K ? '<div class="text-[10px] text-gray-500">+' + Number(u.videosEnhanced4K).toLocaleString() + ' 4K</div>' : '');
                 return '<tr>' +
                     '<td class="px-4 py-3"><input type="checkbox" class="accent-red-400 w-4 h-4 align-middle" ' + (selectedWebUsers.has(webUserKey(u.id, source)) ? 'checked ' : '') + 'onchange="toggleWebUserSelected(\'' + u.id + '\', \'' + source + '\', this.checked)"></td>' +
-                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + '</td>' +
+                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + via + '</td>' +
                     '<td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (disabled ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300') + '">' + (disabled ? 'DISABLED' : 'ACTIVE') + '</span></td>' +
-                    '<td class="px-4 py-3 text-gray-400">' + escapeHtml(created) + '</td>' +
-                    '<td class="px-4 py-3 text-gray-400">' + escapeHtml(lastLogin) + '</td>' +
+                    '<td class="px-4 py-3">' + creditsCell + '</td>' +
+                    '<td class="px-4 py-3">' + webUserPlanBadge(u) + '</td>' +
+                    '<td class="px-4 py-3">' + patchesCell + '</td>' +
+                    '<td class="px-4 py-3">' + webUserPaymentsCell(u) + '</td>' +
+                    '<td class="px-4 py-3 text-gray-400"><div>' + escapeHtml(created) + '</div><div class="text-[10px] text-gray-500">last login: ' + escapeHtml(lastLogin) + '</div></td>' +
                     '<td class="px-4 py-3 text-right whitespace-nowrap">' +
                         '<button onclick="openSetPasswordModal(\'' + u.id + '\', \'' + source + '\')" class="glass-card hover:bg-sky-500/20 px-2.5 py-1.5 rounded-lg text-[11px] text-sky-300 font-bold transition border border-sky-500/30 mr-1">Set password</button>' +
                         '<button onclick="setWebUserDisabled(\'' + u.id + '\', ' + (!disabled) + ', \'' + source + '\')" class="glass-card hover:bg-gray-800 px-2.5 py-1.5 rounded-lg text-[11px] text-gray-300 font-bold transition mr-1">' + (disabled ? 'Enable' : 'Disable') + '</button>' +
@@ -1332,7 +1407,16 @@
 
         function visibleWebUserRows() {
             const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
-            return allWebUsersData.filter(u => !q || (u.email || '').toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q));
+            const srcFilter = (document.getElementById('webUserSourceFilter') || {}).value || 'all';
+            const planFilter = (document.getElementById('webUserPlanFilter') || {}).value || 'all';
+            return allWebUsersData.filter(u => {
+                if (q && !(u.email || '').toLowerCase().includes(q) && !(u.username || '').toLowerCase().includes(q)) return false;
+                if (srcFilter !== 'all' && (u.source === 'app' ? 'app' : 'web') !== srcFilter) return false;
+                if (planFilter === 'pro' && !(u.isPro || u.planLabel === 'Lifetime' || u.planLabel === 'VIP')) return false;
+                if (planFilter === 'free' && u.planLabel !== 'Free') return false;
+                if (planFilter === 'pending' && !(u.payments && u.payments.pendingCount > 0)) return false;
+                return true;
+            });
         }
 
         function toggleWebUserSelected(id, source, checked) {

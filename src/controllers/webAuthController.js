@@ -31,6 +31,7 @@ const mongoose = require('mongoose');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const DefaultWebUser = require('../models/WebUser');
 const DefaultAppUser = require('../models/User');
+const DefaultPaymentProof = require('../models/PaymentProof');
 
 const WEB_TOKEN_TTL = '7d';
 const GENERIC_LOGIN_ERROR = 'Invalid email or password.';
@@ -72,8 +73,63 @@ function verifyWebToken(token) {
     return jwt.verify(token, getWebJwtSecret());
 }
 
+// ADMIN USERS ENRICHMENT (2026-12-06): derived plan label for the
+// admin panel. Vocabulary follows the User model (proPlan enum
+// none|trial|monthly|yearly|lifetime + isPro + role) — no invented
+// tiers. 'Premium' is not a code concept; Pro/Monthly/Yearly/Lifetime
+// are the real ones.
+function planLabelFor(u) {
+    if (!u) return 'Free';
+    if (u.proPlan === 'lifetime') return 'Lifetime';
+    if (u.isPro) {
+        if (u.proPlan === 'yearly') return 'Yearly';
+        if (u.proPlan === 'monthly') return 'Monthly';
+        if (u.proPlan === 'trial') return 'Trial';
+        return 'Pro';
+    }
+    if (u.role === 'vip') return 'VIP';
+    return 'Free';
+}
+
+function planExpiredFor(u) {
+    if (!u || u.proPlan === 'lifetime' || !u.planExpiryDate) return false;
+    const t = new Date(u.planExpiryDate).getTime();
+    return Number.isFinite(t) && t < Date.now();
+}
+
+// Payment summary per username (PaymentProof is keyed by username).
+// Pure reducer — screenshot bytes are NEVER part of this shape.
+function summarizePayments(proofs) {
+    const byUser = {};
+    for (const p of proofs || []) {
+        const key = p.username;
+        if (!key) continue;
+        if (!byUser[key]) {
+            byUser[key] = { totalPaid: 0, approvedCount: 0, pendingCount: 0, rejectedCount: 0, lastPayment: null };
+        }
+        const s = byUser[key];
+        if (p.status === 'approved') { s.approvedCount += 1; s.totalPaid += Number(p.amount) || 0; }
+        else if (p.status === 'pending') { s.pendingCount += 1; }
+        else if (p.status === 'rejected') { s.rejectedCount += 1; }
+        // proofs arrive newest-first; first seen per user = last payment.
+        if (!s.lastPayment) {
+            s.lastPayment = {
+                amount: Number(p.amount) || 0,
+                method: p.method || '',
+                status: p.status || '',
+                requestedPlan: p.requestedPlan || '',
+                createdAt: p.createdAt || null
+            };
+        }
+    }
+    return byUser;
+}
+
 // SECURITY: explicit allowlist for web-user objects sent to clients.
 // NEVER includes passwordHash (also select:false in the schema).
+// Web (patcher-site) accounts have no credits/plan/payments system —
+// the enrichment keys are present with null/0 so the panel renders
+// one consistent shape; '—' in the UI, never fake numbers.
 function toSafeWebUser(u) {
     if (!u) return null;
     return {
@@ -84,7 +140,20 @@ function toSafeWebUser(u) {
         lastLoginAt: u.lastLoginAt || null,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
-        source: 'web'
+        source: 'web',
+        credits: null,
+        promoCredits: null,
+        creditsEarned: null,
+        isPro: false,
+        proPlan: null,
+        planLabel: null,
+        planExpiry: null,
+        planExpiryDate: null,
+        planExpired: false,
+        role: null,
+        videosPatched: null,
+        videosEnhanced4K: null,
+        payments: null
     };
 }
 
@@ -98,6 +167,7 @@ function toSafeWebUser(u) {
 // schema; token is not, so this allowlist is its barrier).
 function toSafeAppUser(u) {
     if (!u) return null;
+    const stats = u.stats || {};
     return {
         id: u._id ? u._id.toString() : undefined,
         email: u.email || '',
@@ -107,7 +177,24 @@ function toSafeAppUser(u) {
         createdAt: u.createdAt,
         updatedAt: u.updatedAt || u.lastActiveAt || null,
         source: 'app',
-        registeredVia: u.registeredVia || ''
+        registeredVia: u.registeredVia || '',
+        // ADMIN USERS ENRICHMENT (2026-12-06): credits/plan/usage for
+        // the Site Admin list. Read-only copies — credits logic and
+        // hold/commit live in creditController/ledgerService, untouched.
+        credits: Number(u.credits) || 0,
+        promoCredits: Number(u.promoCredits) || 0,
+        creditsEarned: Number(u.creditsEarned) || 0,
+        isPro: !!u.isPro,
+        proPlan: u.proPlan || 'none',
+        planLabel: planLabelFor(u),
+        planExpiry: u.planExpiry || '',
+        planExpiryDate: u.planExpiryDate || null,
+        planExpired: planExpiredFor(u),
+        role: u.role || 'user',
+        videosPatched: Number(stats.videosPatched) || 0,
+        videosEnhanced4K: Number(stats.videosEnhanced4K) || 0,
+        // Filled by listWebUsers from PaymentProof; null = not loaded.
+        payments: null
     };
 }
 
@@ -116,6 +203,12 @@ function createWebAuthHandlers(deps = {}) {
     // Admin handlers only. deps.AppUserModel === null disables the app
     // side (tests); undefined uses the real User model.
     const AppUserModel = deps.AppUserModel === null ? null : (deps.AppUserModel || DefaultAppUser);
+    // Payments enrichment (2026-12-06): deps.PaymentProofModel === null
+    // disables it; undefined uses the real model, but the list handler
+    // only queries it when injected (tests) or mongoose is connected —
+    // a buffered query against a dead connection must never hang the list.
+    const PaymentProofModel = deps.PaymentProofModel === null ? null : (deps.PaymentProofModel || DefaultPaymentProof);
+    const paymentsInjected = !!deps.PaymentProofModel;
     const db = deps.db || { connect: connectToDatabase, isConnected: isDbConnected };
 
     async function ensureDb(res) {
@@ -209,6 +302,31 @@ function createWebAuthHandlers(deps = {}) {
             if (AppUserModel) {
                 const appDocs = await AppUserModel.find({}).sort({ createdAt: -1 });
                 users = users.concat(appDocs.map(toSafeAppUser));
+            }
+            // Payments enrichment (2026-12-06): one bounded query keyed
+            // by username (PaymentProof.username), newest first.
+            // screenshotData/screenshotUrl are excluded — financial PII
+            // image bytes never leave through a list endpoint. A
+            // payments failure degrades to payments:null, never a 500.
+            const canQueryPayments = PaymentProofModel && (paymentsInjected || mongoose.connection.readyState === 1);
+            if (canQueryPayments) {
+                try {
+                    const usernames = users.filter((x) => x.source === 'app' && x.username).map((x) => x.username);
+                    if (usernames.length) {
+                        const proofs = await PaymentProofModel
+                            .find({ username: { $in: usernames } })
+                            .select('-screenshotData -screenshotUrl')
+                            .sort({ createdAt: -1 });
+                        const byUser = summarizePayments(proofs);
+                        for (const x of users) {
+                            if (x.source === 'app' && x.username && byUser[x.username]) {
+                                x.payments = byUser[x.username];
+                            }
+                        }
+                    }
+                } catch (pe) {
+                    console.error('[web-auth] payments enrichment skipped:', pe.message);
+                }
             }
             users.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
             return res.json({ success: true, users, count: users.length });
@@ -325,6 +443,9 @@ module.exports = {
     getWebJwtSecret,
     toSafeWebUser,
     toSafeAppUser,
+    planLabelFor,
+    planExpiredFor,
+    summarizePayments,
     WEB_TOKEN_TTL,
     GENERIC_LOGIN_ERROR
 };
