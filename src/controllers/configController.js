@@ -114,10 +114,13 @@ async function getAppConfig(req, res) {
 // the installed versionCode against this payload. Contract (Android
 // AppVersionResponse, parsed as the BARE body — no success envelope):
 // { versionCode, versionName, downloadUrl, forceUpdate, message }.
-// Latest shipped release: versionCode 92 / "1.0.91" (2026-10-28, v92 hotfix + Method 6 + patcher slow-fix).
+// Latest shipped release: versionCode 143 / "1.0.142" (2026-12-07, v143
+// shipped Android build; M1 gate fix — was 92 / "1.0.91" from 2026-10-28
+// while the shipped APK had moved to 143/1.0.142 and AppConfig
+// latestAppVersion to "3.5.044").
 // Bump LATEST_VERSION_CODE / LATEST_VERSION_NAME when a newer APK ships.
-const LATEST_VERSION_CODE = 92;
-const LATEST_VERSION_NAME = '1.0.91';
+const LATEST_VERSION_CODE = 143;
+const LATEST_VERSION_NAME = '1.0.142';
 
 async function getAppVersion(req, res) {
     try {

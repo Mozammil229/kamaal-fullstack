@@ -1594,11 +1594,15 @@
         }
 
         function renderWebUsers() {
-            const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
+            // NOTE: search text is `query`, never `q` — q() is the global
+            // JS-string escaper (ZD-AD-02) used by the row buttons below;
+            // a local `const q` string here throws "q is not a function"
+            // and leaves the table stuck on "Loading web users...".
+            const query = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
             const srcFilter = (document.getElementById('webUserSourceFilter') || {}).value || 'all';
             const planFilter = (document.getElementById('webUserPlanFilter') || {}).value || 'all';
             const rows = allWebUsersData.filter(u => {
-                if (q && !(u.email || '').toLowerCase().includes(q) && !(u.username || '').toLowerCase().includes(q)) return false;
+                if (query && !(u.email || '').toLowerCase().includes(query) && !(u.username || '').toLowerCase().includes(query)) return false;
                 if (srcFilter !== 'all' && (u.source === 'app' ? 'app' : 'web') !== srcFilter) return false;
                 if (planFilter === 'pro' && !(u.isPro || u.planLabel === 'Lifetime' || u.planLabel === 'VIP')) return false;
                 if (planFilter === 'free' && u.planLabel !== 'Free') return false;
@@ -1664,11 +1668,11 @@
         }
 
         function visibleWebUserRows() {
-            const q = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
+            const query = (document.getElementById('webUserSearchInput').value || '').trim().toLowerCase();
             const srcFilter = (document.getElementById('webUserSourceFilter') || {}).value || 'all';
             const planFilter = (document.getElementById('webUserPlanFilter') || {}).value || 'all';
             return allWebUsersData.filter(u => {
-                if (q && !(u.email || '').toLowerCase().includes(q) && !(u.username || '').toLowerCase().includes(q)) return false;
+                if (query && !(u.email || '').toLowerCase().includes(query) && !(u.username || '').toLowerCase().includes(query)) return false;
                 if (srcFilter !== 'all' && (u.source === 'app' ? 'app' : 'web') !== srcFilter) return false;
                 if (planFilter === 'pro' && !(u.isPro || u.planLabel === 'Lifetime' || u.planLabel === 'VIP')) return false;
                 if (planFilter === 'free' && u.planLabel !== 'Free') return false;
