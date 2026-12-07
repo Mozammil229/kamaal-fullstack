@@ -138,8 +138,21 @@ async function getAppVersion(req, res) {
 // 4A (M-P2-11): honest HTTP status — the body already reported DB state, but
 // the status was always 200. Now 503 when the DB is down (same body shape,
 // so existing clients parsing the body keep working).
+// 2026-12-07 (health-connect fix): health ACTIVELY ensures the connection
+// instead of snapshotting readyState. Every other controller awaits
+// connectToDatabase() before touching the DB; getHealth was the one
+// exception — it only read isDbConnected(). On a cold start the
+// fire-and-forget connect in api/index.js is still in flight when the
+// first probe lands, so health reported DEGRADED/503 on a healthy
+// backend (live-verified 2026-12-07: first probe DEGRADED, warm probes
+// OK, and /api/app/config — which awaits the connect — served real DB
+// data, proving Atlas + env are fine). connectToDatabase() is a no-op
+// when already connected, shares the in-flight attempt when connecting,
+// and retries after a failed attempt, so this costs nothing on warm
+// instances and is honest on cold ones. A genuinely-down DB still
+// answers 503 after the bounded serverSelectionTimeoutMS attempt.
 async function getHealth(req, res) {
-    const { isDbConnected } = require('../config/db');
+    await connectToDatabase();
     const connected = isDbConnected();
     return res.status(connected ? 200 : 503).json({
         status: connected ? 'OK' : 'DEGRADED',
