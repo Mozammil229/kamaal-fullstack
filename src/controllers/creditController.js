@@ -343,7 +343,7 @@ async function authorizePatch(req, res) {
                     return res.status(413).json({
                         authorized: false,
                         code: 'TOO_LARGE',
-                        error: 'Ye file bohat bari hai (128 MB se zyada).'
+                        error: 'Ye file bohat bari hai (2 GB se zyada).'
                     });
                 }
                 const methodId = typeof req.body?.methodId === 'string' ? req.body.methodId : '';

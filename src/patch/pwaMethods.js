@@ -14,7 +14,9 @@
  */
 
 const FREE_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
-const MAX_FILE_BYTES = 128 * 1024 * 1024;
+// Bari file (2026-12-09): Premium par 930 MB class streaming se
+// chalti hai (frontend skeleton jugar, RAM bounded) — cap 2 GB.
+const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 const PWA_METHODS = Object.freeze([
     Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios' }),
