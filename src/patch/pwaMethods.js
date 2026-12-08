@@ -38,7 +38,9 @@ function methodDisplayName(id) {
 /** 'ok' | 'needs-pro' | 'too-large' — exactly 100 MB is free-allowed. */
 function fileSizeVerdict(sizeBytes, isPro) {
     const size = Number(sizeBytes);
-    if (!Number.isFinite(size) || size < 0) return 'ok';
+    // Fail closed (2026-12-09): size na bhejna/ghalat bhejna premium
+    // gate bypass nahi kar sakta — asal client hamesha size bhejta hai.
+    if (!Number.isFinite(size) || size < 0) return isPro ? 'ok' : 'needs-pro';
     if (size > MAX_FILE_BYTES) return 'too-large';
     if (size > FREE_FILE_LIMIT_BYTES && !isPro) return 'needs-pro';
     return 'ok';

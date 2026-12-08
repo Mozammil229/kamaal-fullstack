@@ -17,10 +17,8 @@ function pktToday() {
 
 /** PAID/PRO = unlimited. Mirrors the app tier mapping (proPlan 'trial' = FREE). */
 function isUnlimited(user) {
-    if (!user) return false;
-    if (user.isPro === true) return true;
-    const plan = (user.proPlan || 'trial').toLowerCase();
-    return plan === 'monthly' || plan === 'yearly' || plan === 'lifetime';
+    // Trial kabhi unlimited nahi (2026-12-09 premiumService truth).
+    return require('./premiumService').effectivePremium(user);
 }
 
 async function getUsage(username, user) {

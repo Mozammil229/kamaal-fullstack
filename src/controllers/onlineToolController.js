@@ -52,7 +52,7 @@ async function issueToken(req, res) {
         }
         // Pro members keep unlimited access; everyone else needs credits above the threshold.
         const credits = Number(user.credits) || 0;
-        if (!(credits > toolCfg.minCredits || user.isPro)) {
+        if (!(credits > toolCfg.minCredits || require('../services/premiumService').effectivePremium(user))) {
             return res.status(403).json({
                 success: false,
                 error: `Online Tool requires more than ${toolCfg.minCredits} credits.`

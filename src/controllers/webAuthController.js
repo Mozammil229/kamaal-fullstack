@@ -89,13 +89,9 @@ function verifyWebToken(token) {
 // are the real ones.
 function planLabelFor(u) {
     if (!u) return 'Free';
-    if (u.proPlan === 'lifetime') return 'Lifetime';
-    if (u.isPro) {
-        if (u.proPlan === 'yearly') return 'Yearly';
-        if (u.proPlan === 'monthly') return 'Monthly';
-        if (u.proPlan === 'trial') return 'Trial';
-        return 'Pro';
-    }
+    // Trial kabhi Premium nahi; expiry guzri to Free (2026-12-09).
+    const label = require('../services/premiumService').premiumLabel(u);
+    if (label !== 'Free') return label;
     if (u.role === 'vip') return 'VIP';
     return 'Free';
 }
@@ -195,7 +191,7 @@ function toSafeAppUser(u) {
         credits: Number(u.credits) || 0,
         promoCredits: Number(u.promoCredits) || 0,
         creditsEarned: Number(u.creditsEarned) || 0,
-        isPro: !!u.isPro,
+        isPro: require('../services/premiumService').effectivePremium(u),
         proPlan: u.proPlan || 'none',
         planLabel: planLabelFor(u),
         planExpiry: u.planExpiry || '',

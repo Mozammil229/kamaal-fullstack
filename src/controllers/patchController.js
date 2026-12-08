@@ -106,7 +106,7 @@ async function requestRecipe(req, res) {
         // PRO-gated like Forge (v90 decision); Method 6 is PRO-gated the
         // same way (v92 decision, user-approved on defaults); Method 3
         // stays free.
-        if ((recipe.method === 'pro' || recipe.method === 'method4' || recipe.method === 'method5' || recipe.method === 'method6') && !user.isPro) {
+        if ((recipe.method === 'pro' || recipe.method === 'method4' || recipe.method === 'method5' || recipe.method === 'method6') && !require('../services/premiumService').effectivePremium(user)) {
             return res.status(403).json({ success: false, error: 'Pro patching requires a Pro plan.' });
         }
 

@@ -277,7 +277,21 @@ async function updateUser(req, res) {
 
         if (cleanName !== undefined) set.name = cleanName;
         if (isPro !== undefined) set.isPro = Boolean(isPro);
-        if (mappedPlan !== null) set.proPlan = mappedPlan;
+        if (mappedPlan !== null) {
+            set.proPlan = mappedPlan;
+            // Consistency (2026-12-09 security fix): plan hi sach hai.
+            // Trial/none set karna premium BAND karta hai (isPro=false)
+            // chahe panel isPro bheje ya na bheje; paid plan premium
+            // ON karta hai. Pehle trial set hota tha lekin isPro=true
+            // reh jata tha — trial user ko premium haq milta raha.
+            set.isPro = ['monthly', 'yearly', 'lifetime'].includes(mappedPlan);
+        } else if (isPro !== undefined) {
+            // Sirf isPro toggle aaye to plan bhi usi ke mutabiq karo,
+            // warna trial+isPro / paid-plan+!isPro wali uljhan banti hai.
+            const cur = String(user.proPlan || 'trial').toLowerCase();
+            if (Boolean(isPro) && (cur === 'trial' || cur === 'none')) set.proPlan = 'monthly';
+            if (!Boolean(isPro) && ['monthly', 'yearly', 'lifetime'].includes(cur)) set.proPlan = 'trial';
+        }
         if (planExpiry !== undefined) set.planExpiry = planExpiry;
         if (expiryDate !== undefined) set.planExpiryDate = expiryDate;
         if (status !== undefined) set.status = status;

@@ -33,7 +33,7 @@ test('100 MB rule: exactly 100 MB free-allowed, larger needs Pro', () => {
     assert.equal(fileSizeVerdict(120 * MB, true), 'ok');
     assert.equal(fileSizeVerdict(MAX_FILE_BYTES, true), 'ok');
     assert.equal(fileSizeVerdict(MAX_FILE_BYTES + 1, true), 'too-large');
-    assert.equal(fileSizeVerdict(undefined, false), 'ok');
+    assert.equal(fileSizeVerdict(undefined, false), 'needs-pro'); // fail closed 2026-12-09
 });
 
 test('admin method control validation', () => {

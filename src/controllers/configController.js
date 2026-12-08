@@ -173,9 +173,27 @@ async function getHealth(req, res) {
     });
 }
 
+// GEO / LANGUAGE (2026-12-09 user order): IP se region check karke
+// app ki language auto-detect ho. Vercel edge headers se sirf
+// country/region milta hai — IP address na store hota hai, na log,
+// na response mein aata hai. Koi paid key nahi, koi tracking nahi.
+function getGeo(req, res) {
+    const h = req.headers || {};
+    const clean = (v) => {
+        const s = String(v || '').trim().toUpperCase();
+        return /^[A-Z0-9-]{1,10}$/.test(s) ? s : null;
+    };
+    return res.json({
+        success: true,
+        country: clean(h['x-vercel-ip-country'] || h['cf-ipcountry']),
+        region: clean(h['x-vercel-ip-country-region'])
+    });
+}
+
 module.exports = {
     getActiveConfig,
     getAppConfig,
     getAppVersion,
-    getHealth
+    getHealth,
+    getGeo
 };

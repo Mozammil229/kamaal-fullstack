@@ -5,6 +5,7 @@ const PaymentProof = require('../models/PaymentProof');
 const SupportMessage = require('../models/SupportMessage');
 const Transaction = require('../models/Transaction');
 const { modifyCredits } = require('../services/ledgerService');
+const { effectivePremium } = require('../services/premiumService');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 // SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
 // permanently 2 days after submission (record stays, image purged).
@@ -43,7 +44,8 @@ async function getCredits(req, res) {
             creditsHeld: held,
             creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held),
             tier: user.tier,
-            isPro: user.isPro,
+            // Effective premium (trial kabhi premium nahi — 2026-12-09).
+            isPro: effectivePremium(user),
             plan: user.proPlan,
             planExpiry: user.planExpiry
         });
@@ -112,7 +114,7 @@ async function deductCredit(req, res) {
             await User.updateOne({ username: targetUser }, { $inc: { [statField]: 1 } });
         } catch (_) { /* stats are non-critical */ }
 
-        return res.json({ success: true, remaining: updatedUser.credits, isPro: updatedUser.isPro });
+        return res.json({ success: true, remaining: updatedUser.credits, isPro: effectivePremium(updatedUser) });
     } catch (e) {
         if (e.message.includes('Insufficient credits')) {
             return res.status(402).json({ success: false, error: 'Insufficient credits. Please upgrade or redeem voucher.' });
@@ -331,7 +333,7 @@ async function authorizePatch(req, res) {
             // patches at confirm time (unchanged rule).
             {
                 const { fileSizeVerdict, methodDisplayName } = require('../patch/pwaMethods');
-                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, !!user.isPro);
+                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, effectivePremium(user));
                 if (verdict === 'needs-pro') {
                     return res.status(403).json({
                         authorized: false,
@@ -404,7 +406,7 @@ async function authorizePatch(req, res) {
                 creditsRemaining: user.credits,
                 creditsHeld: held + 1,
                 creditsAvailable: available - 1,
-                isPro: user.isPro
+                isPro: effectivePremium(user)
             });
         }
         // Every attempt lost the sequence race (sustained contention) —
@@ -666,7 +668,7 @@ async function authorizeLiveCall(req, res) {
                 creditsRemaining: user.credits,
                 creditsHeld: held + 1,
                 creditsAvailable: available - 1,
-                isPro: user.isPro
+                isPro: effectivePremium(user)
             });
         }
         return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
@@ -855,11 +857,15 @@ async function redeemKey(req, res) {
                 { username: target },
                 {
                     $inc: { credits: Number(voucher.credits || 0), creditsEarned: Number(voucher.credits || 0) },
-                    $set: {
-                        isPro: voucher.isPro,
+                    $set: voucher.isPro ? {
+                        isPro: true,
                         proPlan: mappedPlan,
-                        tier: voucher.isPro ? 'VIP' : user.tier,
+                        tier: 'VIP',
                         planExpiry: 'Lifetime',
+                        tag: computeSocialTag(newEarned)
+                    } : {
+                        // Credits-only voucher: credits milte hain,
+                        // premium haq NAHI (plan/isPro untouched).
                         tag: computeSocialTag(newEarned)
                     }
                 },
@@ -895,7 +901,7 @@ async function redeemKey(req, res) {
             success: true,
             message: `Success! Granted ${voucher.credits} credits & ${mappedPlan} VIP Plan.`,
             credits: updated.credits,
-            isPro: updated.isPro,
+            isPro: effectivePremium(updated),
             plan: updated.proPlan
         });
     } catch (e) {

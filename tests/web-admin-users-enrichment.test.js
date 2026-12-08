@@ -152,7 +152,7 @@ describe('planLabelFor / planExpiredFor', () => {
         assert.equal(planLabelFor({ proPlan: 'monthly', isPro: true }), 'Monthly');
         assert.equal(planLabelFor({ proPlan: 'trial', isPro: true }), 'Trial');
         assert.equal(planLabelFor({ proPlan: 'none', isPro: true }), 'Pro');
-        assert.equal(planLabelFor({ proPlan: 'trial', isPro: false }), 'Free');
+        assert.equal(planLabelFor({ proPlan: 'trial', isPro: false }), 'Trial'); // 2026-12-09: trial wazeh dikhe, premium kabhi nahi
         assert.equal(planLabelFor({ proPlan: 'none', isPro: false, role: 'vip' }), 'VIP');
         assert.equal(planLabelFor({}), 'Free');
         assert.equal(planLabelFor(null), 'Free');

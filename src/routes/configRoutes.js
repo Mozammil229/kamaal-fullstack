@@ -10,5 +10,6 @@ const configReadLimit = rateLimit({ windowMs: 60 * 1000, max: 300, message: 'Too
 router.get(['/app/config', '/app-config', '/app/status'], configReadLimit, configController.getAppConfig);
 router.get('/app/version', configReadLimit, configController.getAppVersion);
 router.get('/health', configReadLimit, configController.getHealth);
+router.get('/geo', configReadLimit, configController.getGeo);
 
 module.exports = router;

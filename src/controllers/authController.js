@@ -143,8 +143,8 @@ function toSafeUser(u) {
         // PHASE E — TAG/LEVEL badge (computed on read from lifetime earned).
         creditsEarned: u.creditsEarned || 0,
         tag: require('../services/socialTagService').computeSocialTag(u.creditsEarned),
-        isPro: u.isPro,
-        is_pro: u.isPro,
+        isPro: require('../services/premiumService').effectivePremium(u),
+        is_pro: require('../services/premiumService').effectivePremium(u),
         // PROFILE ARCHITECTURE (2026-12-02): account-status display —
         // true only for Google-created accounts (email verified by
         // construction). Password accounts stay false (no fake badge).
