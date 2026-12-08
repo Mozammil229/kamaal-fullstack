@@ -1,0 +1,49 @@
+'use strict';
+/**
+ * 2026-12-08: PWA Kammal Methods catalog, 100 MB file rule, admin
+ * method-control validation. Pure module — no DB needed.
+ */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+    FREE_FILE_LIMIT_BYTES,
+    MAX_FILE_BYTES,
+    PWA_METHODS,
+    methodDisplayName,
+    fileSizeVerdict,
+    normalizePatchMethods
+} = require('../src/patch/pwaMethods');
+
+const MB = 1024 * 1024;
+
+test('every method display name is Kammal Method N / Kammal iOS Method N', () => {
+    for (const m of PWA_METHODS) {
+        assert.match(m.name, /^Kammal (iOS )?Method \d+$/);
+    }
+    assert.equal(methodDisplayName('patchKrypton'), 'Kammal Method 5');
+    assert.equal(methodDisplayName('patchZeroMethod'), 'Kammal iOS Method 1');
+    assert.equal(methodDisplayName('unknown'), 'Kammal Method');
+});
+
+test('100 MB rule: exactly 100 MB free-allowed, larger needs Pro', () => {
+    assert.equal(fileSizeVerdict(50 * MB, false), 'ok');
+    assert.equal(fileSizeVerdict(FREE_FILE_LIMIT_BYTES, false), 'ok');
+    assert.equal(fileSizeVerdict(FREE_FILE_LIMIT_BYTES + 1, false), 'needs-pro');
+    assert.equal(fileSizeVerdict(120 * MB, true), 'ok');
+    assert.equal(fileSizeVerdict(MAX_FILE_BYTES, true), 'ok');
+    assert.equal(fileSizeVerdict(MAX_FILE_BYTES + 1, true), 'too-large');
+    assert.equal(fileSizeVerdict(undefined, false), 'ok');
+});
+
+test('admin method control validation', () => {
+    assert.deepEqual(
+        normalizePatchMethods({ disabledIds: ['patchKrypton', 'bogus'], defaultId: 'patchWtmUnknownDuration' }).value,
+        { disabledIds: ['patchKrypton'], defaultId: 'patchWtmUnknownDuration' }
+    );
+    assert.ok(normalizePatchMethods({ disabledIds: PWA_METHODS.map((m) => m.id) }).error);
+    assert.ok(normalizePatchMethods({ disabledIds: ['patchKrypton'], defaultId: 'patchKrypton' }).error);
+    assert.ok(normalizePatchMethods({ defaultId: 'bogus' }).error);
+    assert.ok(normalizePatchMethods(null).error);
+    assert.deepEqual(normalizePatchMethods({}).value, { disabledIds: [], defaultId: null });
+});

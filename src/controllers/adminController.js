@@ -854,7 +854,9 @@ async function updateConfig(req, res) {
         liveInstructions,
         onlineTool,
         // GOLDEN-100 G2: WhatsApp message templates (admin panel form).
-        whatsappTemplates
+        whatsappTemplates,
+        // Admin method control (2026-12-08).
+        patchMethods
     } = req.body;
 
     // Glass engine default (2026-12-06): enum-validated up front so an
@@ -975,6 +977,17 @@ async function updateConfig(req, res) {
                 }
             }
             set.whatsappTemplates = next;
+        }
+
+        // Admin method control (2026-12-08): validated as a whole —
+        // unknown ids dropped, never all-off, default never off.
+        if (patchMethods !== undefined) {
+            const { normalizePatchMethods } = require('../patch/pwaMethods');
+            const checked = normalizePatchMethods(patchMethods);
+            if (checked.error) {
+                return res.status(400).json({ success: false, error: checked.error });
+            }
+            set.patchMethods = checked.value;
         }
 
         // Targeted $set — no whole-doc save (DB P1-13 revalidation hazard).

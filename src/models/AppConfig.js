@@ -74,6 +74,13 @@ const AppConfigSchema = new mongoose.Schema({
     // editable (panel form). Empty string = built-in default in
     // src/services/whatsappService.js. Placeholders: {username}
     // {credits} {amount} {otp}. Texts only — no secrets ever live here.
+    // Admin method control (2026-12-08): Kammal Methods on/off +
+    // default for the PWA. Internal ids only; display names are
+    // "Kammal Method N" / "Kammal iOS Method N" (src/patch/pwaMethods.js).
+    patchMethods: {
+        disabledIds: { type: [String], default: [] },
+        defaultId: { type: String, default: null }
+    },
     whatsappTemplates: {
         otp: { type: String, default: '' },
         welcome: { type: String, default: '' },

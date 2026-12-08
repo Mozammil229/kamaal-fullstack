@@ -63,7 +63,8 @@ let localConfig = {
     referralMultiplier: 1,
     referralMaxPerDayPerReferrer: 20,
     transferMaxPerTx: 50,
-    transferDailyCap: 100
+    transferDailyCap: 100,
+    patchMethods: { disabledIds: [], defaultId: null }
 };
 
 async function getActiveConfig() {
@@ -103,6 +104,8 @@ async function getAppConfig(req, res) {
             // GOLDEN-100 G2: WhatsApp templates (message texts only, no
             // secrets) — the admin panel loads its form from here.
             whatsappTemplates: conf.whatsappTemplates || {},
+            // Admin method control (2026-12-08): ids only, no secrets.
+            patchMethods: conf.patchMethods || { disabledIds: [], defaultId: null },
             serverTime: Date.now()
         });
     } catch (e) {

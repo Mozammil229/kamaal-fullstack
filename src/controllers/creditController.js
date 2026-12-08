@@ -325,6 +325,42 @@ async function authorizePatch(req, res) {
             if (!user) return res.status(404).json({ authorized: false, error: 'User not found.' });
             if (user.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
 
+            // 100 MB rule + admin method control (2026-12-08). Checked
+            // BEFORE any hold is minted, so a blocked patch costs
+            // nothing. Credit still deducts on both free and Pro
+            // patches at confirm time (unchanged rule).
+            {
+                const { fileSizeVerdict, methodDisplayName } = require('../patch/pwaMethods');
+                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, !!user.isPro);
+                if (verdict === 'needs-pro') {
+                    return res.status(403).json({
+                        authorized: false,
+                        code: 'NEEDS_PRO',
+                        error: '100 MB se bari file sirf Pro subscription walon ke liye hai.'
+                    });
+                }
+                if (verdict === 'too-large') {
+                    return res.status(413).json({
+                        authorized: false,
+                        code: 'TOO_LARGE',
+                        error: 'Ye file bohat bari hai (128 MB se zyada).'
+                    });
+                }
+                const methodId = typeof req.body?.methodId === 'string' ? req.body.methodId : '';
+                if (methodId) {
+                    const AppConfig = require('../models/AppConfig');
+                    const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
+                    const disabled = conf?.patchMethods?.disabledIds || [];
+                    if (disabled.includes(methodId)) {
+                        return res.status(403).json({
+                            authorized: false,
+                            code: 'METHOD_OFF',
+                            error: `${methodDisplayName(methodId)} abhi available nahi hai. Doosra method select karo.`
+                        });
+                    }
+                }
+            }
+
             const held = await countLiveHolds(target);
             const available = (Number(user.credits) || 0) - held;
             if (available < 1) {
