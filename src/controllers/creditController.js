@@ -858,10 +858,11 @@ async function redeemKey(req, res) {
                 {
                     $inc: { credits: Number(voucher.credits || 0), creditsEarned: Number(voucher.credits || 0) },
                     $set: voucher.isPro ? {
-                        isPro: true,
-                        proPlan: mappedPlan,
+                        // Expiry fix (2026-12-09): grant par expiry sahi
+                        // set ho, purani guzri date naye grant ko band na
+                        // kare (planGrantFields ek hi sach).
+                        ...require('../services/premiumService').planGrantFields(mappedPlan),
                         tier: 'VIP',
-                        planExpiry: 'Lifetime',
                         tag: computeSocialTag(newEarned)
                     } : {
                         // Credits-only voucher: credits milte hain,

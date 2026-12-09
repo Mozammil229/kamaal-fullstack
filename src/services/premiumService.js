@@ -48,4 +48,31 @@ function premiumLabel(user) {
     return 'Pro';
 }
 
-module.exports = { effectivePremium, premiumLabel };
+/**
+ * Plan grant fields — ek hi sach (2026-12-09 expiry fix, audit):
+ * paid grant par purani expiry date saaf nahi hoti thi — expired user
+ * dobara Premium khareede to planExpiryDate purani guzri date par
+ * rehta aur effectivePremium band kar deta; monthly par expiry set
+ * hi nahi hoti thi, hamesha chalta rehta. Har grant/plan-set yahin
+ * se guzre: monthly = ab se 30 din, yearly = 365 din, lifetime =
+ * expiry null, trial/none = premium band + expiry saaf.
+ */
+const DAY_MS = 24 * 60 * 60 * 1000;
+function planGrantFields(plan, now = Date.now()) {
+    const p = String(plan || 'none').trim().toLowerCase();
+    if (p === 'monthly' || p === 'yearly') {
+        const expiry = new Date(now + (p === 'monthly' ? 30 : 365) * DAY_MS);
+        return {
+            isPro: true,
+            proPlan: p,
+            planExpiry: expiry.toISOString().slice(0, 10),
+            planExpiryDate: expiry
+        };
+    }
+    if (p === 'lifetime') {
+        return { isPro: true, proPlan: 'lifetime', planExpiry: 'Lifetime', planExpiryDate: null };
+    }
+    return { isPro: false, proPlan: p === 'trial' ? 'trial' : 'none', planExpiry: '', planExpiryDate: null };
+}
+
+module.exports = { effectivePremium, premiumLabel, planGrantFields };

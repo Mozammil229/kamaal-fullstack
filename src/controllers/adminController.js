@@ -277,20 +277,24 @@ async function updateUser(req, res) {
 
         if (cleanName !== undefined) set.name = cleanName;
         if (isPro !== undefined) set.isPro = Boolean(isPro);
+        // Expiry fix (2026-12-09): plan grant par expiry bhi sahi set
+        // ho (monthly 30d / yearly 365d / lifetime null / trial saaf),
+        // warna purani guzri date naye grant ko bhi band kar deti thi.
+        // Admin ne expiry khud bheji ho to wahi chalegi (neeche).
+        const { planGrantFields } = require('../services/premiumService');
         if (mappedPlan !== null) {
-            set.proPlan = mappedPlan;
+            Object.assign(set, planGrantFields(mappedPlan));
             // Consistency (2026-12-09 security fix): plan hi sach hai.
             // Trial/none set karna premium BAND karta hai (isPro=false)
             // chahe panel isPro bheje ya na bheje; paid plan premium
             // ON karta hai. Pehle trial set hota tha lekin isPro=true
             // reh jata tha — trial user ko premium haq milta raha.
-            set.isPro = ['monthly', 'yearly', 'lifetime'].includes(mappedPlan);
         } else if (isPro !== undefined) {
             // Sirf isPro toggle aaye to plan bhi usi ke mutabiq karo,
             // warna trial+isPro / paid-plan+!isPro wali uljhan banti hai.
             const cur = String(user.proPlan || 'trial').toLowerCase();
-            if (Boolean(isPro) && (cur === 'trial' || cur === 'none')) set.proPlan = 'monthly';
-            if (!Boolean(isPro) && ['monthly', 'yearly', 'lifetime'].includes(cur)) set.proPlan = 'trial';
+            if (Boolean(isPro) && (cur === 'trial' || cur === 'none')) Object.assign(set, planGrantFields('monthly'));
+            if (!Boolean(isPro) && ['monthly', 'yearly', 'lifetime'].includes(cur)) Object.assign(set, planGrantFields('trial'));
         }
         if (planExpiry !== undefined) set.planExpiry = planExpiry;
         if (expiryDate !== undefined) set.planExpiryDate = expiryDate;
@@ -609,10 +613,13 @@ async function reviewPayment(req, res) {
                 const newEarned = (Number(user.creditsEarned) || 0) + grantedCredits;
                 const setFields = { tag: computeSocialTag(newEarned) };
                 if (!creditsOnly) {
-                    setFields.isPro = true;
-                    setFields.proPlan = grantedPlan;
+                    // Expiry fix (2026-12-09): grant par expiry sahi set
+                    // ho — pehle planExpiry hamesha 'Lifetime' likha jata
+                    // tha aur planExpiryDate purani guzri date par reh
+                    // kar naye grant ko bhi band kar deti thi.
+                    const { planGrantFields } = require('../services/premiumService');
+                    Object.assign(setFields, planGrantFields(grantedPlan));
                     setFields.tier = 'VIP';
-                    setFields.planExpiry = 'Lifetime';
                 }
                 const updatedUser = await User.findOneAndUpdate(
                     { _id: user._id },
@@ -632,7 +639,7 @@ async function reviewPayment(req, res) {
                         creditsChange: grantedCredits,
                         newBalance: updatedUser ? updatedUser.credits : user.credits + grantedCredits,
                         plan: grantedPlan || proof.requestedPlan || '',
-                        planExpiry: creditsOnly ? (user.planExpiry || '') : 'Lifetime',
+                        planExpiry: creditsOnly ? (user.planExpiry || '') : (setFields.planExpiry || ''),
                         description: `Payment Proof Approved (${proof.method.toUpperCase()} - PKR ${proof.amount}, TxID: ${proof.transactionId})`,
                         adminUser: req.adminUser || '👑 Master Admin'
                     });
