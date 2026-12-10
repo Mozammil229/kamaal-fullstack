@@ -68,6 +68,10 @@ router.post('/apikeys/kamaal-key/revoke', apikeyAdminController.revokeKamaalKey)
 router.get('/apikeys/encryption-key/status', apikeyAdminController.getEncryptionKeyStatus);
 router.post('/apikeys/encryption-key', apikeyAdminController.setEncryptionKey);
 router.get('/config', adminController.getAdminConfig);
+// DECEMBER SPECIAL (2026-12-10): promo campaign + notification bar control.
+const promoController = require('../controllers/promoController');
+router.get('/promo', promoController.getAdminPromo);
+router.post('/promo/update', promoController.updateAdminPromo);
 router.post('/config/update', adminController.updateConfig);
 // ADMIN ECONOMY OVERVIEWS (2026-12-05): referral + transfer visibility.
 router.get('/referral/overview', adminController.getReferralOverview);

@@ -1,0 +1,145 @@
+'use strict';
+// DECEMBER SPECIAL (user order 2026-12-10): popup on app open,
+// 1-25 December roz 2 free credits, 24 ghante mein expire, backend
+// se claim (ek user din mein ek baar). New Year wala admin se on
+// hoga (abhi off). Credits promo subset mein jate hain — transfer
+// nahi hote, spend promo-first hota hai (ledgerService), credit
+// rule waisa hi: 1 per successful patch.
+const User = require('../models/User');
+const AppConfig = require('../models/AppConfig');
+const Transaction = require('../models/Transaction');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Asia/Karachi calendar date (YYYY-MM-DD) — claim din PKT se gina jata hai. */
+function pktDateString(now = new Date()) {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(now);
+}
+
+/**
+ * Campaign window verdict. Admin dates (startsAt/endsAt) hon to wahi;
+ * warna default: 1 Dec 00:00 PKT se 25 Dec 23:59 PKT (current year).
+ * New Year: admin on kare to 26 Dec se 2 Jan tak wahi daily credits.
+ */
+function campaignState(campaign, now = new Date()) {
+    const c = campaign || {};
+    const dailyCredits = Math.max(0, Math.min(10, Math.floor(Number(c.dailyCredits ?? 2)) || 0));
+    if (c.enabled === false || dailyCredits <= 0) {
+        return { active: false, dailyCredits, title: c.title || '', message: c.message || '' };
+    }
+    const pkt = pktDateString(now); // YYYY-MM-DD PKT
+    const [y, m, d] = pkt.split('-').map(Number);
+    let active = false;
+    let title = c.title || 'December Special';
+    let message = c.message || 'Patch 2 videos FREE every day until 25 December.';
+    if (c.startsAt || c.endsAt) {
+        const t = now.getTime();
+        active = (!c.startsAt || t >= new Date(c.startsAt).getTime())
+            && (!c.endsAt || t <= new Date(c.endsAt).getTime());
+    } else if (m === 12 && d >= 1 && d <= 25) {
+        active = true;
+    }
+    // New Year window sirf admin ke on karne par (default off).
+    if (!active && c.newYearEnabled === true
+        && ((m === 12 && d >= 26) || (m === 1 && d <= 2))) {
+        active = true;
+        title = c.newYearTitle || 'New Year Special';
+        message = c.newYearMessage || message;
+    }
+    return { active, dailyCredits, title, message, year: y };
+}
+
+async function loadCampaign() {
+    const conf = await AppConfig.findOne({ key: 'global_config' })
+        .select('promoCampaign appNotification').lean();
+    return {
+        campaign: conf?.promoCampaign || {},
+        notification: conf?.appNotification || { enabled: false },
+    };
+}
+
+/**
+ * Lazy expiry sweep: claim ke 24h guzar gaye hon to bache hue free
+ * credits hata do. Atomic conditional update — do parallel calls
+ * mein sirf ek jeet-ta hai, balance kabhi negative nahi jata
+ * (deduction expiring/promo/total teeno se capped hai).
+ */
+async function expirePromoCredits(username, now = new Date()) {
+    const u = await User.findOne({ username })
+        .select('credits promoCredits promoExpiringCredits promoExpiresAt').lean();
+    if (!u || !u.promoExpiresAt || new Date(u.promoExpiresAt).getTime() > now.getTime()) return 0;
+    const expiring = Math.max(0, Math.floor(Number(u.promoExpiringCredits) || 0));
+    const remove = Math.min(expiring, Math.max(0, u.promoCredits || 0), Math.max(0, u.credits || 0));
+    const updated = await User.findOneAndUpdate(
+        { username, promoExpiresAt: u.promoExpiresAt, promoExpiringCredits: expiring },
+        {
+            $inc: { credits: -remove, promoCredits: -remove },
+            $set: { promoExpiringCredits: 0, promoExpiresAt: null },
+        },
+        { new: true },
+    );
+    if (!updated) return 0; // kisi aur call ne pehle sweep kar diya
+    if (remove > 0) {
+        try {
+            await Transaction.create({
+                username, type: 'promo_expire', creditsChange: -remove,
+                newBalance: updated.credits, plan: updated.proPlan || '',
+                description: 'December Special free credits expired (24h).',
+                adminUser: 'System',
+            });
+        } catch (e) { console.error('[promo] expire audit failed:', e.message); }
+    }
+    return remove;
+}
+
+/**
+ * Daily claim — atomic: promoClaimDate aaj ka na ho tabhi credits
+ * milte hain, is liye double-tap / parallel request do baar nahi de
+ * sakti. Pehle purane expired credits sweep hote hain taake naya
+ * claim purani expiry ke neeche na dabe.
+ */
+async function claimDailyPromo(username, now = new Date()) {
+    const { campaign } = await loadCampaign();
+    const state = campaignState(campaign, now);
+    if (!state.active) return { ok: false, code: 'CAMPAIGN_OFF', ...state };
+    await expirePromoCredits(username, now);
+    const today = pktDateString(now);
+    const expiresAt = new Date(now.getTime() + DAY_MS);
+    const updated = await User.findOneAndUpdate(
+        { username, promoClaimDate: { $ne: today } },
+        {
+            $inc: {
+                credits: state.dailyCredits,
+                promoCredits: state.dailyCredits,
+                promoExpiringCredits: state.dailyCredits,
+                creditsEarned: state.dailyCredits,
+            },
+            $set: { promoClaimDate: today, promoExpiresAt: expiresAt },
+        },
+        { new: true },
+    );
+    if (!updated) {
+        const existing = await User.findOne({ username }).select('credits promoExpiresAt').lean();
+        if (!existing) return { ok: false, code: 'USER_NOT_FOUND' };
+        return {
+            ok: false, code: 'ALREADY_CLAIMED', credits: existing.credits,
+            expiresAt: existing.promoExpiresAt, ...state,
+        };
+    }
+    try {
+        await Transaction.create({
+            username, type: 'promo_daily_claim', creditsChange: state.dailyCredits,
+            newBalance: updated.credits, plan: updated.proPlan || '',
+            description: `${state.title}: ${state.dailyCredits} free credits (expire in 24h).`,
+            adminUser: 'System',
+        });
+    } catch (e) { console.error('[promo] claim audit failed:', e.message); }
+    return {
+        ok: true, granted: state.dailyCredits, credits: updated.credits,
+        expiresAt, ...state,
+    };
+}
+
+module.exports = { pktDateString, campaignState, loadCampaign, expirePromoCredits, claimDailyPromo };

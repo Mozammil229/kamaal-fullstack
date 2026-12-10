@@ -140,6 +140,18 @@ async function authenticateUser(req, res, next) {
     }
 }
 
+// DECEMBER SPECIAL (2026-12-10): optional auth for the promo status
+// read — guests see the campaign popup, logged-in users also get
+// their claim state. No token at all -> guest (next). A present but
+// invalid token still 401s via authenticateUser (never silently
+// downgraded to guest).
+async function optionalAuthenticateUser(req, res, next) {
+    const authHeader = req.headers['authorization'];
+    const cookieToken = parseCookies(req)[ACCESS_COOKIE];
+    if ((!authHeader || !String(authHeader).trim()) && !cookieToken) return next();
+    return authenticateUser(req, res, next);
+}
+
 // Admin Auth Middleware (Requires either valid signed admin JWT or verified admin credential)
 // 4D: ALSO accepts the `kamaal_admin` cookie (the admin JWT the admin
 // login sets). A cookie token is verified as an admin JWT ONLY — the
@@ -197,6 +209,7 @@ async function requireAdminAuth(req, res, next) {
 
 module.exports = {
     authenticateUser,
+    optionalAuthenticateUser,
     requireAdminAuth,
     revokeToken,
     isTokenRevoked,

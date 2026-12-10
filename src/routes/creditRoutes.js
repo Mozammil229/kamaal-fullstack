@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const creditController = require('../controllers/creditController');
-const { authenticateUser } = require('../middleware/auth');
+const { authenticateUser, optionalAuthenticateUser } = require('../middleware/auth');
+const promoController = require('../controllers/promoController');
 const { rateLimit } = require('../middleware/rateLimit');
 
 // v91 (BugHunter backend F27): money-adjacent endpoints were unthrottled —
@@ -59,5 +60,13 @@ router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditCon
 // JWT like every credit route; static table read, generous bucket.
 const plansRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
 router.get('/plans', authenticateUser, plansRateLimit, creditController.getPlans);
+
+
+// DECEMBER SPECIAL (2026-12-10): campaign popup status (guest bhi) +
+// daily free-credit claim (login lazmi, din mein ek baar, backend se).
+const promoStatusRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
+const promoClaimRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many claim attempts. Try again in a minute.' });
+router.get('/promo/status', optionalAuthenticateUser, promoStatusRateLimit, promoController.getPromoStatus);
+router.post('/promo/claim', authenticateUser, promoClaimRateLimit, promoController.claimPromo);
 
 module.exports = router;

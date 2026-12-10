@@ -81,6 +81,30 @@ const AppConfigSchema = new mongoose.Schema({
         disabledIds: { type: [String], default: [] },
         defaultId: { type: String, default: null }
     },
+    // DECEMBER SPECIAL (2026-12-10) — admin-controlled promo campaign +
+    // in-app notification bar. Campaign: popup on open, daily free
+    // credits (expire 24h), default window 1-25 December (service
+    // computes the current year's window when startsAt/endsAt null).
+    // New Year campaign stays OFF until admin turns it on.
+    promoCampaign: {
+        enabled: { type: Boolean, default: true },
+        title: { type: String, default: 'December Special' },
+        message: { type: String, default: 'Patch 2 videos FREE every day until 25 December.' },
+        dailyCredits: { type: Number, default: 2 },
+        startsAt: { type: Date, default: null },
+        endsAt: { type: Date, default: null },
+        newYearEnabled: { type: Boolean, default: false },
+        newYearTitle: { type: String, default: 'New Year Special' },
+        newYearMessage: { type: String, default: 'Patch 2 videos FREE every day this New Year.' }
+    },
+    // Admin notification bar inside the app (sale / promo / new day).
+    appNotification: {
+        enabled: { type: Boolean, default: false },
+        title: { type: String, default: '' },
+        message: { type: String, default: '' },
+        kind: { type: String, default: 'info', enum: ['info', 'sale', 'promo', 'event'] },
+        updatedAt: { type: Date, default: null }
+    },
     whatsappTemplates: {
         otp: { type: String, default: '' },
         welcome: { type: String, default: '' },

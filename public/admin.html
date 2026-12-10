@@ -867,6 +867,40 @@
                     <div id="ovRecentTransfers" class="text-xs text-gray-300 space-y-1">—</div>
                 </div>
 
+
+                <!-- 🎁 December Special + Notification Bar (2026-12-10) -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-amber-500">
+                    <div class="mb-3">
+                        <h3 class="text-base font-black text-amber-400">DECEMBER SPECIAL &amp; NOTIFICATION</h3>
+                        <p class="text-xs text-gray-400">Popup on app open: daily free credits (expire in 24 hours), default 1–25 December. New Year offer stays off until you turn it on. Notification bar shows inside the app (sale / promo / new day).</p>
+                    </div>
+                    <form id="promoForm" class="space-y-3">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Campaign</label>
+                                <select id="promoEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON</option><option value="false">OFF</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Free credits / day</label>
+                                <input id="promoDailyCredits" type="number" min="0" max="10" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                        </div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Popup title</label>
+                            <input id="promoTitle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Popup message</label>
+                            <textarea id="promoMessage" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></textarea></div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">New Year offer</label>
+                                <select id="promoNewYear" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="false">OFF</option><option value="true">ON</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Notification bar</label>
+                                <select id="notifEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="false">OFF</option><option value="true">ON</option></select></div>
+                        </div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Notification title</label>
+                            <input id="notifTitle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="11.11 Sale is live"></div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Notification message</label>
+                            <textarea id="notifMessage" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Use promo code ..."></textarea></div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Notification type</label>
+                            <select id="notifKind" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="info">Info</option><option value="sale">Sale</option><option value="promo">Promo</option><option value="event">Event</option></select></div>
+                        <button type="submit" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-amber-300 font-bold transition">💾 Save Promo &amp; Notification</button>
+                    </form>
+                </div>
+
                 <!-- 💬 WhatsApp Message Templates (GOLDEN-100 G2, 2026-12-05) -->
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-green-500">
                     <div class="mb-3">
@@ -2544,6 +2578,7 @@
 
         // Load Remote App Config
         async function loadRemoteConfig() {
+            loadPromoAdmin();
             try {
                 const res = await fetch('/api/app/config');
                 const data = await res.json();
@@ -2615,6 +2650,51 @@
                 }
             } catch (_) {}
         }
+
+
+        // DECEMBER SPECIAL (2026-12-10): promo + notification load/save.
+        async function loadPromoAdmin() {
+            try {
+                const res = await fetch('/api/admin/promo', { headers: getAuthHeaders() });
+                const data = await res.json();
+                if (!data.success) return;
+                const c = data.promoCampaign || {}; const n = data.appNotification || {};
+                document.getElementById('promoEnabled').value = c.enabled === false ? 'false' : 'true';
+                document.getElementById('promoDailyCredits').value = c.dailyCredits ?? 2;
+                document.getElementById('promoTitle').value = c.title || '';
+                document.getElementById('promoMessage').value = c.message || '';
+                document.getElementById('promoNewYear').value = c.newYearEnabled === true ? 'true' : 'false';
+                document.getElementById('notifEnabled').value = n.enabled === true ? 'true' : 'false';
+                document.getElementById('notifTitle').value = n.title || '';
+                document.getElementById('notifMessage').value = n.message || '';
+                document.getElementById('notifKind').value = n.kind || 'info';
+            } catch (_) {}
+        }
+        document.getElementById('promoForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetch('/api/admin/promo/update', {
+                    method: 'POST', headers: getAuthHeaders(),
+                    body: JSON.stringify({
+                        promoCampaign: {
+                            enabled: document.getElementById('promoEnabled').value === 'true',
+                            dailyCredits: Number(document.getElementById('promoDailyCredits').value),
+                            title: document.getElementById('promoTitle').value,
+                            message: document.getElementById('promoMessage').value,
+                            newYearEnabled: document.getElementById('promoNewYear').value === 'true'
+                        },
+                        appNotification: {
+                            enabled: document.getElementById('notifEnabled').value === 'true',
+                            title: document.getElementById('notifTitle').value,
+                            message: document.getElementById('notifMessage').value,
+                            kind: document.getElementById('notifKind').value
+                        }
+                    })
+                });
+                const data = await res.json();
+                alert(data.success ? "✅ Promo & notification saved." : (data.error || 'Failed to save'));
+            } catch (err) { alert(err.message); }
+        });
 
         // GOLDEN-100 G2: WhatsApp templates save (empty = built-in default).
         document.getElementById('whatsappTemplatesForm').addEventListener('submit', async (e) => {

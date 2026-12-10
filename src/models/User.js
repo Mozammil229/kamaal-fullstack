@@ -31,6 +31,15 @@ const UserSchema = new mongoose.Schema({
     // so this defaults to 0. Referral rewards increment BOTH fields.
     // Invariant: 0 <= promoCredits <= credits (enforced in ledgerService).
     promoCredits: { type: Number, default: 0 },
+    // DECEMBER SPECIAL (2026-12-10): daily free-credit claim guard.
+    // promoClaimDate = Asia/Karachi YYYY-MM-DD of last claim (one claim
+    // per user per day, atomic). promoExpiringCredits = subset of
+    // promoCredits granted by the campaign that expires at
+    // promoExpiresAt (claim + 24h); spends shrink it first (ledger),
+    // the lazy sweep removes whatever is left after expiry.
+    promoClaimDate: { type: String, default: '' },
+    promoExpiresAt: { type: Date, default: null },
+    promoExpiringCredits: { type: Number, default: 0 },
     // P-1b (D-12c, HOLD MODEL): optimistic-concurrency sequence for
     // authorize-patch. Only authorize mints PatchAuthorization rows, and
     // the count-live-holds -> mint sequence is serialized by an atomic

@@ -90,6 +90,12 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
                     $set: {
                         promoCredits: {
                             $max: [0, { $min: [{ $add: [{ $ifNull: ['$promoCredits', 0] }, delta] }, '$credits'] }]
+                        },
+                        // DECEMBER SPECIAL: expiring free credits bhi
+                        // spend par pehle ghatein, warna expiry sweep
+                        // kharch shuda credit dobara kaat degi.
+                        promoExpiringCredits: {
+                            $max: [0, { $add: [{ $ifNull: ['$promoExpiringCredits', 0] }, delta] }]
                         }
                     }
                 }
