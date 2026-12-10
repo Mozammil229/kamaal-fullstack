@@ -19,7 +19,7 @@ function mapPlanToEnum(plan) {
     if (p === 'pro') return 'monthly';
     if (p === 'vip') return 'yearly';
     if (p === 'lifetime' || p === 'life' || p === 'permanent') return 'lifetime';
-    if (p === 'free' || p === '') return 'trial';
+    if (p === 'free' || p === '') return 'none'; // Free != Trial (2026-12-10): free ko trial label mat do
     return 'monthly'; // unknown paid vocabulary defaults to the paid monthly plan
 }
 

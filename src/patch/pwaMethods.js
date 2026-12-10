@@ -19,16 +19,29 @@ const FREE_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 const PWA_METHODS = Object.freeze([
-    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios' }),
+    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios', premium: true }),
     Object.freeze({ id: 'patchWtmUnknownDuration', name: 'Kammal Method 1', group: 'standard' }),
     Object.freeze({ id: 'patchEditingEnhancerFps', name: 'Kammal Method 2', group: 'standard' }),
     Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3', group: 'standard' }),
-    Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4', group: 'standard' }),
-    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5', group: 'standard' }),
-    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard' })
+    Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard', premium: true })
 ]);
 
 const KNOWN_IDS = new Set(PWA_METHODS.map((m) => m.id));
+
+// Premium-locked methods (2026-12-10 user order): lock server par hai,
+// frontend sirf dikhawa nahi — DevTools/custom code se methodId badal
+// kar bhi Free/Trial authorize nahi ho sakta. Frontend alias ids
+// (kammal-method-4 waghera) bhi yahin map hote hain.
+const PREMIUM_METHOD_IDS = new Set([
+    ...PWA_METHODS.filter((m) => m.premium).map((m) => m.id),
+    'kammal-method-4', 'kammal-method-5', 'kammal-method-6',
+    'kammal-ios-method-1', 'method4', 'method5', 'method6', 'pro'
+]);
+function isPremiumMethod(id) {
+    return PREMIUM_METHOD_IDS.has(String(id || '').trim());
+}
 
 function methodDisplayName(id) {
     const found = PWA_METHODS.find((m) => m.id === id);
@@ -77,6 +90,8 @@ module.exports = {
     MAX_FILE_BYTES,
     PWA_METHODS,
     methodDisplayName,
+    isPremiumMethod,
+    PREMIUM_METHOD_IDS,
     fileSizeVerdict,
     normalizePatchMethods
 };

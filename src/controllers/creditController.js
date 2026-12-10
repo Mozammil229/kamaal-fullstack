@@ -5,7 +5,7 @@ const PaymentProof = require('../models/PaymentProof');
 const SupportMessage = require('../models/SupportMessage');
 const Transaction = require('../models/Transaction');
 const { modifyCredits } = require('../services/ledgerService');
-const { effectivePremium } = require('../services/premiumService');
+const { effectivePremium, premiumLabel } = require('../services/premiumService');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 // SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
 // permanently 2 days after submission (record stays, image purged).
@@ -47,6 +47,7 @@ async function getCredits(req, res) {
             // Effective premium (trial kabhi premium nahi — 2026-12-09).
             isPro: effectivePremium(user),
             plan: user.proPlan,
+            planLabel: premiumLabel(user),
             planExpiry: user.planExpiry
         });
     } catch (e) {
@@ -356,6 +357,17 @@ async function authorizePatch(req, res) {
                     });
                 }
                 const methodId = typeof req.body?.methodId === 'string' ? req.body.methodId : '';
+                // Premium method lock SERVER par (2026-12-10): Free/Trial
+                // DevTools/custom code se methodId badal kar bhi Premium
+                // method authorize nahi kar sakta. Trial != Premium.
+                const { isPremiumMethod } = require('../patch/pwaMethods');
+                if (isPremiumMethod(methodId) && !effectivePremium(user)) {
+                    return res.status(403).json({
+                        authorized: false,
+                        code: 'NEEDS_PRO',
+                        error: 'Ye method sirf Premium members ke liye hai.'
+                    });
+                }
                 if (methodId) {
                     const AppConfig = require('../models/AppConfig');
                     const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
@@ -402,7 +414,7 @@ async function authorizePatch(req, res) {
                 await PatchAuthorization.create({
                     token: authToken,
                     username: target,
-                    method: '',
+                    method: typeof req.body?.methodId === 'string' ? req.body.methodId : '',
                     used: false,
                     expiresAt: new Date(Date.now() + HOLD_TTL_MS)
                 });
