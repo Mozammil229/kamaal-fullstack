@@ -58,13 +58,13 @@ async function claimPromo(req, res) {
     await connectToDatabase();
     if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
     try {
-        const result = await claimDailyPromo(req.user.username);
+        const result = await claimDailyPromo(req.user.username, new Date(), req.body?.deviceId);
         if (!result.ok) {
-            const status = result.code === 'ALREADY_CLAIMED' ? 409
+            const status = (result.code === 'ALREADY_CLAIMED' || result.code === 'DEVICE_ALREADY_CLAIMED') ? 409
                 : result.code === 'USER_NOT_FOUND' ? 404 : 403;
             return res.status(status).json({
                 success: false, code: result.code,
-                error: result.code === 'ALREADY_CLAIMED'
+                error: (result.code === 'ALREADY_CLAIMED' || result.code === 'DEVICE_ALREADY_CLAIMED')
                     ? 'Free credits already claimed today. Come back tomorrow.'
                     : 'This offer is not active right now.',
                 credits: result.credits ?? null,

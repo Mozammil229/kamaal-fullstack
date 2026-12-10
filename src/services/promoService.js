@@ -1,6 +1,6 @@
 'use strict';
 // DECEMBER SPECIAL (user order 2026-12-10): popup on app open,
-// 1-25 December roz 2 free credits, 24 ghante mein expire, backend
+// 1-27 December roz 2 free credits, 24 ghante mein expire, backend
 // se claim (ek user din mein ek baar). New Year wala admin se on
 // hoga (abhi off). Credits promo subset mein jate hain — transfer
 // nahi hote, spend promo-first hota hai (ledgerService), credit
@@ -8,6 +8,7 @@
 const User = require('../models/User');
 const AppConfig = require('../models/AppConfig');
 const Transaction = require('../models/Transaction');
+const crypto = require('crypto');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -20,7 +21,7 @@ function pktDateString(now = new Date()) {
 
 /**
  * Campaign window verdict. Admin dates (startsAt/endsAt) hon to wahi;
- * warna default: 1 Dec 00:00 PKT se 25 Dec 23:59 PKT (current year).
+ * warna default: 1 Dec 00:00 PKT se 27 Dec 23:59 PKT (current year).
  * New Year: admin on kare to 26 Dec se 2 Jan tak wahi daily credits.
  */
 function campaignState(campaign, now = new Date()) {
@@ -33,12 +34,12 @@ function campaignState(campaign, now = new Date()) {
     const [y, m, d] = pkt.split('-').map(Number);
     let active = false;
     let title = c.title || 'December Special';
-    let message = c.message || 'Patch 2 videos FREE every day until 25 December.';
+    let message = c.message || 'Patch 2 videos FREE every day until 27 December.';
     if (c.startsAt || c.endsAt) {
         const t = now.getTime();
         active = (!c.startsAt || t >= new Date(c.startsAt).getTime())
             && (!c.endsAt || t <= new Date(c.endsAt).getTime());
-    } else if (m === 12 && d >= 1 && d <= 25) {
+    } else if (m === 12 && d >= 1 && d <= 27) {
         active = true;
     }
     // New Year window sirf admin ke on karne par (default off).
@@ -100,12 +101,28 @@ async function expirePromoCredits(username, now = new Date()) {
  * sakti. Pehle purane expired credits sweep hote hain taake naya
  * claim purani expiry ke neeche na dabe.
  */
-async function claimDailyPromo(username, now = new Date()) {
+function hashDeviceId(deviceId) {
+    const raw = String(deviceId || '').trim();
+    if (!raw || raw.length > 128) return '';
+    return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+async function claimDailyPromo(username, now = new Date(), deviceId = '') {
     const { campaign } = await loadCampaign();
     const state = campaignState(campaign, now);
     if (!state.active) return { ok: false, code: 'CAMPAIGN_OFF', ...state };
     await expirePromoCredits(username, now);
     const today = pktDateString(now);
+    // Device pehchan: ek device se din mein ek hi claim, naya
+    // account bana kar bhi nahi (hash store hota hai, raw id nahi).
+    const deviceHash = hashDeviceId(deviceId);
+    if (deviceHash) {
+        const other = await User.findOne({
+            promoDeviceHash: deviceHash, promoClaimDate: today,
+            username: { $ne: username },
+        }).select('username').lean();
+        if (other) return { ok: false, code: 'DEVICE_ALREADY_CLAIMED', ...state };
+    }
     const expiresAt = new Date(now.getTime() + DAY_MS);
     const updated = await User.findOneAndUpdate(
         { username, promoClaimDate: { $ne: today } },
@@ -116,7 +133,7 @@ async function claimDailyPromo(username, now = new Date()) {
                 promoExpiringCredits: state.dailyCredits,
                 creditsEarned: state.dailyCredits,
             },
-            $set: { promoClaimDate: today, promoExpiresAt: expiresAt },
+            $set: { promoClaimDate: today, promoExpiresAt: expiresAt, ...(deviceHash ? { promoDeviceHash: deviceHash } : {}) },
         },
         { new: true },
     );

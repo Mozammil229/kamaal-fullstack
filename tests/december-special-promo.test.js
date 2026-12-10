@@ -1,7 +1,7 @@
 'use strict';
 /**
  * DECEMBER SPECIAL (2026-12-10) — daily free credits.
- * 1-25 Dec roz 2 credits, din mein ek claim (atomic), 24h expiry,
+ * 1-27 Dec roz 2 credits, din mein ek claim (atomic), 24h expiry,
  * New Year sirf admin on kare to. Service level, in-memory Mongo.
  */
 const { describe, it, before, after } = require('node:test');
@@ -33,10 +33,11 @@ describe('december special promo', () => {
         if (mongod) await mongod.stop();
     });
 
-    it('window: 1-25 Dec active, 26 Dec off, New Year admin on se active', () => {
+    it('window: 1-27 Dec active, 26 Dec off, New Year admin on se active', () => {
         assert.equal(promo.campaignState({}, dec10).active, true);
         assert.equal(promo.campaignState({}, new Date('2026-12-25T18:00:00Z')).active, true); // 25 Dec 23:00 PKT
-        assert.equal(promo.campaignState({}, new Date('2026-12-26T07:00:00Z')).active, false);
+        assert.equal(promo.campaignState({}, new Date('2026-12-27T18:00:00Z')).active, true);
+        assert.equal(promo.campaignState({}, new Date('2026-12-28T07:00:00Z')).active, false);
         assert.equal(promo.campaignState({ newYearEnabled: true }, new Date('2026-12-26T07:00:00Z')).active, true);
         assert.equal(promo.campaignState({ enabled: false }, dec10).active, false);
         assert.equal(promo.pktDateString(new Date('2026-12-10T20:00:00Z')), '2026-12-11'); // 1 AM PKT next day
@@ -63,6 +64,15 @@ describe('december special promo', () => {
         assert.equal(u.credits, 5);
         assert.equal(u.promoCredits, 0);
         assert.equal(u.promoExpiringCredits, 0);
+    });
+
+    it('device: ek device se doosra account usi din claim nahi kar sakta', async () => {
+        await User.create({ username: 'promo-user-2', passwordHash: 'x', credits: 0 });
+        const r1 = await promo.claimDailyPromo('promo-user', new Date('2026-12-12T07:00:00Z'), 'device-abc');
+        assert.equal(r1.ok, true);
+        const r2 = await promo.claimDailyPromo('promo-user-2', new Date('2026-12-12T08:00:00Z'), 'device-abc');
+        assert.equal(r2.ok, false);
+        assert.equal(r2.code, 'DEVICE_ALREADY_CLAIMED');
     });
 
     it('admin off: campaign band ho to claim nahi milta', async () => {

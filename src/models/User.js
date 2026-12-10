@@ -38,6 +38,7 @@ const UserSchema = new mongoose.Schema({
     // promoExpiresAt (claim + 24h); spends shrink it first (ledger),
     // the lazy sweep removes whatever is left after expiry.
     promoClaimDate: { type: String, default: '' },
+    promoDeviceHash: { type: String, default: '', index: true },
     promoExpiresAt: { type: Date, default: null },
     promoExpiringCredits: { type: Number, default: 0 },
     // P-1b (D-12c, HOLD MODEL): optimistic-concurrency sequence for
