@@ -897,6 +897,19 @@
                             <textarea id="notifMessage" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Use promo code ..."></textarea></div>
                         <div><label class="text-[11px] text-gray-400 block mb-1">Notification type</label>
                             <select id="notifKind" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="info">Info</option><option value="sale">Sale</option><option value="promo">Promo</option><option value="event">Event</option></select></div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Template</label>
+                                <select id="notifTemplate" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="custom">Custom message</option><option value="sale">Sale announcement</option><option value="promo_code">Promo code</option><option value="new_day">New day / event</option><option value="popup_alert">Popup alert</option><option value="link">Link announcement</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Show as</label>
+                                <select id="notifDisplay" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="banner">Notification bar</option><option value="popup">Popup alert</option><option value="both">Bar + popup</option></select></div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Link (https, optional)</label>
+                                <input id="notifLinkUrl" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="https://..."></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Link button text</label>
+                                <input id="notifLinkLabel" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="Open"></div>
+                        </div>
+                        <p class="text-[11px] text-gray-500">Template choose karne se title/message/display bhar jata hai — phir apne hisaab se badal kar Save dabao. App ki home screen par waisa hi show hoga.</p>
                         <button type="submit" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-amber-300 font-bold transition">💾 Save Promo &amp; Notification</button>
                     </form>
                 </div>
@@ -2668,8 +2681,30 @@
                 document.getElementById('notifTitle').value = n.title || '';
                 document.getElementById('notifMessage').value = n.message || '';
                 document.getElementById('notifKind').value = n.kind || 'info';
+                document.getElementById('notifTemplate').value = n.template || 'custom';
+                document.getElementById('notifDisplay').value = n.display || 'banner';
+                document.getElementById('notifLinkUrl').value = n.linkUrl || '';
+                document.getElementById('notifLinkLabel').value = n.linkLabel || '';
             } catch (_) {}
         }
+        // Admin message templates: preset title/message/display bhar deta hai.
+        const NOTIF_TEMPLATES = {
+            sale: { kind: 'sale', display: 'both', title: 'Sale is live', message: 'Special discount on Premium packages — limited time only.', linkLabel: 'See packages' },
+            promo_code: { kind: 'promo', display: 'popup', title: 'Promo code for you', message: 'Use promo code KAMAAL in the app and get bonus credits.', linkLabel: '' },
+            new_day: { kind: 'event', display: 'both', title: 'Special day', message: 'Patch 2 videos FREE today. Happy special day from Kamaal.', linkLabel: '' },
+            popup_alert: { kind: 'info', display: 'popup', title: 'Important notice', message: 'Please read this message from the Kamaal team.', linkLabel: '' },
+            link: { kind: 'info', display: 'both', title: 'New update', message: 'Tap the button to open the link.', linkLabel: 'Open link' }
+        };
+        document.getElementById('notifTemplate').addEventListener('change', (e) => {
+            const t = NOTIF_TEMPLATES[e.target.value];
+            if (!t) return;
+            document.getElementById('notifEnabled').value = 'true';
+            document.getElementById('notifKind').value = t.kind;
+            document.getElementById('notifDisplay').value = t.display;
+            document.getElementById('notifTitle').value = t.title;
+            document.getElementById('notifMessage').value = t.message;
+            document.getElementById('notifLinkLabel').value = t.linkLabel;
+        });
         document.getElementById('promoForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             try {
@@ -2687,7 +2722,11 @@
                             enabled: document.getElementById('notifEnabled').value === 'true',
                             title: document.getElementById('notifTitle').value,
                             message: document.getElementById('notifMessage').value,
-                            kind: document.getElementById('notifKind').value
+                            kind: document.getElementById('notifKind').value,
+                            template: document.getElementById('notifTemplate').value,
+                            display: document.getElementById('notifDisplay').value,
+                            linkUrl: document.getElementById('notifLinkUrl').value,
+                            linkLabel: document.getElementById('notifLinkLabel').value
                         }
                     })
                 });

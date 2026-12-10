@@ -15,6 +15,10 @@ function publicNotification(n) {
     return {
         title: String(n.title || ''), message: String(n.message || ''),
         kind: n.kind || 'info',
+        display: ['banner', 'popup', 'both'].includes(n.display) ? n.display : 'banner',
+        linkUrl: /^https:\/\//.test(String(n.linkUrl || '')) ? String(n.linkUrl) : '',
+        linkLabel: String(n.linkLabel || ''),
+        template: String(n.template || 'custom'),
         updatedAt: n.updatedAt || null,
     };
 }
@@ -133,6 +137,21 @@ async function updateAdminPromo(req, res) {
                 }
                 set['appNotification.kind'] = n.kind;
             }
+            if (n.display !== undefined) {
+                if (!['banner', 'popup', 'both'].includes(n.display)) {
+                    return res.status(400).json({ success: false, error: 'display must be banner, popup or both.' });
+                }
+                set['appNotification.display'] = n.display;
+            }
+            if (n.linkUrl !== undefined) {
+                const u = cleanText(n.linkUrl, 500).trim();
+                if (u && !/^https:\/\/[^\s]+$/.test(u)) {
+                    return res.status(400).json({ success: false, error: 'linkUrl must be an https link or empty.' });
+                }
+                set['appNotification.linkUrl'] = u;
+            }
+            if (n.linkLabel !== undefined) set['appNotification.linkLabel'] = cleanText(n.linkLabel, 40);
+            if (n.template !== undefined) set['appNotification.template'] = cleanText(n.template, 40);
             set['appNotification.updatedAt'] = new Date();
         }
         if (Object.keys(set).length === 0) {

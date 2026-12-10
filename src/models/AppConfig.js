@@ -103,6 +103,11 @@ const AppConfigSchema = new mongoose.Schema({
         title: { type: String, default: '' },
         message: { type: String, default: '' },
         kind: { type: String, default: 'info', enum: ['info', 'sale', 'promo', 'event'] },
+        // Admin templates (2026-12-10): banner / popup / both + optional link.
+        display: { type: String, default: 'banner', enum: ['banner', 'popup', 'both'] },
+        linkUrl: { type: String, default: '' },
+        linkLabel: { type: String, default: '' },
+        template: { type: String, default: 'custom' },
         updatedAt: { type: Date, default: null }
     },
     whatsappTemplates: {
