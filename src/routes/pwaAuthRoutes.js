@@ -8,6 +8,8 @@
 const express = require('express');
 const router = express.Router();
 const pwaAuthController = require('../controllers/pwaAuthController');
+const passkeyController = require('../controllers/passkeyController');
+const { authenticateUser } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 
 // Login throttle: 10/min per IP AND 5/min per username (shared in-memory
@@ -50,6 +52,20 @@ router.post('/exchange', pwaExchangeLimit, pwaAuthController.exchange);
 // value to an already-authenticated (cookie) session. GET, so the CSRF
 // guard does not apply to it.
 router.get('/csrf', pwaAuthController.getCsrfToken);
+// PASSKEY (2026-12-10) — face/fingerprint login. Register/list/remove
+// need a live session; login options/verify are session-establishing
+// (CSRF-exempt like login, rate-limited like login).
+const pwaPasskeyLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    message: 'Too many passkey attempts. Try again in a minute.'
+});
+router.post('/passkey/register/options', authenticateUser, passkeyController.registerOptions);
+router.post('/passkey/register/verify', authenticateUser, passkeyController.registerVerify);
+router.post('/passkey/login/options', pwaPasskeyLimit, passkeyController.loginOptions);
+router.post('/passkey/login/verify', pwaPasskeyLimit, passkeyController.loginVerify);
+router.get('/passkey/list', authenticateUser, passkeyController.list);
+router.delete('/passkey/:id', authenticateUser, passkeyController.remove);
 router.post('/logout', pwaAuthController.logoutAuth, pwaAuthController.logout);
 router.post('/logout-everywhere', pwaAuthController.logoutAuth, pwaAuthController.logoutEverywhere);
 

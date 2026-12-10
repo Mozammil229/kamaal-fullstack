@@ -36,6 +36,10 @@ const EXEMPT_PATHS = new Set([
     // requires a valid legacy Bearer token, so a cross-site POST
     // without the token cannot use it.
     'POST /pwa/auth/exchange',
+    // PASSKEY (2026-12-10): session-establishing like login — the
+    // biometric assertion itself is the credential.
+    'POST /pwa/auth/passkey/login/options',
+    'POST /pwa/auth/passkey/login/verify',
     'POST /admin/login',
     'POST /auth/login',
     'POST /login',
