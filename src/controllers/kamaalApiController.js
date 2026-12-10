@@ -106,7 +106,14 @@ async function chat(req, res) {
         if (dbUser.status === 'banned') {
             return res.status(403).json({ success: false, error: 'Suspended.' });
         }
-        if ((dbUser.credits || 0) < CREDIT_PRICE) {
+        // SECURITY (2026-12-10): credits reserved by a live patch/live
+        // hold are NOT spendable here — spending one stranded the hold
+        // and its confirm 402'd after the patch ran (free patch). Count
+        // live holds and pass the atomic holdGuard (ledgerService).
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        const held = await PatchAuthorization.countDocuments(
+            { username: dbUser.username, used: false, expiresAt: { $gt: new Date() } });
+        if ((dbUser.credits || 0) - held < CREDIT_PRICE) {
             return res.status(402).json({
                 success: false,
                 code: 'NO_CREDITS',
@@ -122,7 +129,8 @@ async function chat(req, res) {
                 amount: -CREDIT_PRICE,
                 type: 'usage_deduct',
                 description: `Kamaal API call (${tier})`,
-                adminUser: 'System'
+                adminUser: 'System',
+                holdGuard: { held, holdSeq: dbUser.holdSeq }
             });
             creditsRemaining = user.credits;
         } catch (e) {

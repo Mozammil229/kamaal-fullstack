@@ -5,15 +5,36 @@ const { computeSocialTag } = require('./socialTagService');
 /**
  * Concurrency-Safe Credit Modification with Persistent Ledger Logging
  */
-async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst, requireTransferable }) {
+async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst, requireTransferable, holdGuard }) {
     if (!username) throw new Error('Username required for credit modification.');
     const delta = Number(amount);
     if (isNaN(delta) || delta === 0) throw new Error('Valid non-zero amount required.');
 
+    // SECURITY (2026-12-10, credit race): a NON-hold spend (deduct /
+    // transfer / API call) passes holdGuard {held, holdSeq} observed by
+    // the caller. The deduction then lands ONLY if the balance still
+    // covers amount + live holds AND no authorize minted a new hold
+    // since the observation (holdSeq CAS) — atomically, in this one
+    // update. The same update bumps holdSeq, so an authorize that read
+    // the balance before this deduction fails its own CAS and retries
+    // with a fresh count instead of minting a hold on a spent credit
+    // (which made confirm 402 after the patch had already run = free
+    // patch). Confirm/recipe commits do NOT pass holdGuard: they spend
+    // their own hold.
+    const heldExtra = (delta < 0 && holdGuard) ? Math.max(0, Math.floor(Number(holdGuard.held) || 0)) : 0;
+
     // Concurrency-safe atomic findOneAndUpdate with check for sufficient balance on deduction
     const filter = { username };
     if (delta < 0) {
-        filter.credits = { $gte: Math.abs(delta) };
+        filter.credits = { $gte: Math.abs(delta) + heldExtra };
+        if (holdGuard) {
+            const seq = Math.floor(Number(holdGuard.holdSeq) || 0);
+            // Legacy docs may have no holdSeq field (see authorizePatch):
+            // a missing field only matches an observed seq of 0.
+            filter.$or = seq === 0
+                ? [{ holdSeq: 0 }, { holdSeq: { $exists: false } }]
+                : [{ holdSeq: seq }];
+        }
         // F-2 fix (2026-12-05): transfers must fit inside the PURCHASED
         // (transferable) subset — credits minus promoCredits — ATOMICALLY.
         // The old path checked the subset on a stale read, so two
@@ -26,7 +47,7 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
             filter.$expr = {
                 $gte: [
                     { $subtract: ['$credits', { $ifNull: ['$promoCredits', 0] }] },
-                    Math.abs(delta)
+                    Math.abs(delta) + heldExtra
                 ]
             };
         }
@@ -34,6 +55,8 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
 
     // PHASE E: positive deltas also grow lifetime-earned (drives TAG badges).
     const inc = { credits: delta };
+    // Serialize against authorize (see holdGuard note above).
+    if (delta < 0 && holdGuard) inc.holdSeq = 1;
     if (delta > 0) inc.creditsEarned = delta;
     // R2 (2026-12-05): promo grants (referral rewards) also grow the
     // non-transferable subset. `credits` remains the total every existing

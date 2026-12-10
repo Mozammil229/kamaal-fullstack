@@ -9,8 +9,21 @@ const { rateLimit } = require('../middleware/rateLimit');
 // v91 (BugHunter backend F27): the admin login was unthrottled — password
 // guessing in a loop against the single owner password. 4A (M-P1-04): 5/min per IP.
 const adminLoginRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many admin login attempts. Try again in a minute.' });
+// SECURITY (2026-12-10): per-username bound on top of per-IP — the
+// single owner account must stay bounded even from many IPs. 10/min
+// (looser than user login's 5) so the owner is not locked out by a
+// couple of typos during an attack; the 400ms failure delay stays.
+const adminLoginUserRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    keyFn: (req) => {
+        const id = String(req.body?.username || '').trim().toLowerCase();
+        return id ? `admin-login-user:${id}` : null;
+    },
+    message: 'Too many admin login attempts. Try again in a minute.'
+});
 
-router.post('/login', adminLoginRateLimit, adminController.adminLogin);
+router.post('/login', adminLoginRateLimit, adminLoginUserRateLimit, adminController.adminLogin);
 // 4D: admin logout is admin-authenticated (was unprotected before) and
 // clears the `kamaal_admin` cookie (see adminController.adminLogout).
 router.post('/logout', requireAdminAuth, adminController.adminLogout);
@@ -54,6 +67,7 @@ router.post('/apikeys/kamaal-key/revoke', apikeyAdminController.revokeKamaalKey)
 // not in the Vercel dashboard. The key value is never returned or logged.
 router.get('/apikeys/encryption-key/status', apikeyAdminController.getEncryptionKeyStatus);
 router.post('/apikeys/encryption-key', apikeyAdminController.setEncryptionKey);
+router.get('/config', adminController.getAdminConfig);
 router.post('/config/update', adminController.updateConfig);
 // ADMIN ECONOMY OVERVIEWS (2026-12-05): referral + transfer visibility.
 router.get('/referral/overview', adminController.getReferralOverview);
@@ -63,3 +77,5 @@ router.delete('/crash-reports/:id', crashReportController.deleteCrashReport);
 router.delete('/crash-reports', crashReportController.clearCrashReports);
 
 module.exports = router;
+// Exported for the security regression test (same pattern as authRoutes).
+module.exports.adminLoginUserRateLimit = adminLoginUserRateLimit;

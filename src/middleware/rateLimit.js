@@ -15,7 +15,26 @@ function rateLimit({ windowMs, max, keyFn, message }) {
         if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
         entry.count += 1;
         buckets.set(key, entry);
-        if (buckets.size > 5000) buckets.clear();
+        // SECURITY (2026-12-10): NEVER clear() the whole map — flooding
+        // 5001 distinct keys used to reset EVERY bucket, including a
+        // per-account login bucket mid-guessing-attack. Evict expired
+        // entries first, then oldest-inserted, keeping live buckets.
+        if (buckets.size > 5000) {
+            for (const [k, v] of buckets) {
+                if (buckets.size <= 5000) break;
+                if (now - v.start > windowMs) buckets.delete(k);
+            }
+            // Single-hit buckets (the flood itself) go before buckets
+            // with real history — an account mid-attack keeps its count.
+            for (const [k, v] of buckets) {
+                if (buckets.size <= 5000) break;
+                if (k !== key && v.count <= 1) buckets.delete(k);
+            }
+            for (const k of buckets.keys()) {
+                if (buckets.size <= 5000) break;
+                if (k !== key) buckets.delete(k);
+            }
+        }
         if (entry.count > max) {
             // 4D (W2, §4.8 rule 8): every 429 carries Retry-After (seconds
             // until this bucket resets) so honest clients can back off.

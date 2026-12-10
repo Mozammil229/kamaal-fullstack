@@ -847,6 +847,28 @@ async function createKeys(req, res) {
     return res.json({ success: true, count: keys.length, failed, keys });
 }
 
+// SECURITY (2026-12-10): full config for the admin panel ONLY
+// (requireAdminAuth wall in adminRoutes). The public /api/app/config
+// no longer carries patchMethods internal ids, onlineTool.customPath
+// or whatsappTemplates — the panel form loads those from here.
+async function getAdminConfig(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
+    }
+    try {
+        const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
+        return res.json({
+            success: true,
+            patchMethods: conf?.patchMethods || { disabledIds: [], defaultId: null },
+            onlineTool: conf?.onlineTool || {},
+            whatsappTemplates: conf?.whatsappTemplates || {}
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 // Remote App Governance Config Update
 async function updateConfig(req, res) {
     await connectToDatabase();
@@ -1156,6 +1178,7 @@ module.exports = {
     listKeys,
     createKeys,
     updateConfig,
+    getAdminConfig,
     getReferralOverview,
     getTransfersOverview,
     USER_LIST_FIELDS

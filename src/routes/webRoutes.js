@@ -21,14 +21,28 @@ const { createWebAuthHandlers } = require('../controllers/webAuthController');
 
 const webRegisterRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many registrations. Try again in a minute.' });
 const webLoginRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many login attempts. Try again in a minute.' });
+// SECURITY (2026-12-10): per-identifier bound, mirroring app/PWA login —
+// web login had only the per-IP bucket, so distributed guessing against
+// ONE account was unbounded per-account.
+const webLoginUserRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 5,
+    keyFn: (req) => {
+        const id = String(req.body?.email || req.body?.username || req.body?.phone || '').trim().toLowerCase();
+        return id ? `web-login-user:${id}` : null;
+    },
+    message: 'Too many login attempts for this account. Try again in a minute.'
+});
 
 const h = createWebAuthHandlers();
 
 router.post('/register', webRegisterRateLimit, h.register);
-router.post('/login', webLoginRateLimit, h.login);
+router.post('/login', webLoginRateLimit, webLoginUserRateLimit, h.login);
 router.get('/me', authenticateWebUser, h.getMe);
 router.get('/admin/users', requireAdminAuth, h.listWebUsers);
 router.patch('/admin/users/:id', requireAdminAuth, h.updateWebUser);
 router.delete('/admin/users/:id', requireAdminAuth, h.deleteWebUser);
 
 module.exports = router;
+// Exported for the security regression test (same pattern as authRoutes).
+module.exports.webLoginUserRateLimit = webLoginUserRateLimit;

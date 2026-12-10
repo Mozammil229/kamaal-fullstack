@@ -61,14 +61,17 @@ function verifyPassword(password, user) {
             return { ok: bcrypt.compareSync(pw, stored), migrate: false };
         }
     } catch (_) { /* fall through to legacy checks */ }
-    const legacyMatch = stored === legacySha256(pw) || user.password === pw || stored === pw;
+    const legacyMatch = stored === legacySha256(pw);
     if (legacyMatch && LEGACY_FALLBACK_DISABLED) {
         return { ok: false, migrate: false, legacyRejected: true };
     }
     // 2) legacy unsalted SHA-256 → migrate
     if (stored === legacySha256(pw)) return { ok: true, migrate: true };
-    // 3) ancient plaintext fallbacks (kept from original code) → migrate
-    if (user.password === pw || stored === pw) return { ok: true, migrate: true };
+    // SECURITY (2026-12-10): the ancient PLAINTEXT fallbacks
+    // (stored === pw, user.password === pw) are REMOVED — a plaintext
+    // value in the DB must never authenticate. bcrypt and SHA-256
+    // (migrating) logins are unaffected; a hypothetical pre-hash row
+    // now needs the password-reset / admin-set-password path.
     return { ok: false, migrate: false };
 }
 

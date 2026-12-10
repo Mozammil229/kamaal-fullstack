@@ -21,7 +21,18 @@ function loginRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     loginAttempts.set(key, entry);
-    if (loginAttempts.size > 2000) loginAttempts.clear();
+    // SECURITY (2026-12-10): evict expired/oldest instead of clear() —
+    // a key flood must not reset live login buckets (see rateLimit.js).
+    if (loginAttempts.size > 2000) {
+        for (const [k, v] of loginAttempts) {
+            if (loginAttempts.size <= 2000) break;
+            if (now - v.start > windowMs) loginAttempts.delete(k);
+        }
+        for (const k of loginAttempts.keys()) {
+            if (loginAttempts.size <= 2000) break;
+            if (k !== key) loginAttempts.delete(k);
+        }
+    }
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Too many login attempts. Try again in a minute.' });

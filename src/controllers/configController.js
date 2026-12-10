@@ -96,16 +96,39 @@ async function getAppConfig(req, res) {
             updateNotes: conf.updateNotes,
             featureFlags: conf.featureFlags,
             whiteLabel: conf.whiteLabel,
-            onlineTool: conf.onlineTool,
+            // SECURITY (2026-12-10): this endpoint is PUBLIC (no auth).
+            // onlineTool.customPath is the gated tool page's obscured
+            // path — publishing it defeated the obscurity (the token
+            // gate still held). Only the client-needed fields go out;
+            // the full object is on GET /api/admin/config.
+            onlineTool: {
+                enabled: conf.onlineTool?.enabled !== false,
+                minCredits: conf.onlineTool?.minCredits ?? 12,
+                theme: conf.onlineTool?.theme || 'neon-dark'
+            },
             // Glass engine default (2026-12-06): clients read the
             // admin-set default; legacy docs without the field get
             // the schema default.
             defaultGlassEngine: conf.defaultGlassEngine || 'liquid',
-            // GOLDEN-100 G2: WhatsApp templates (message texts only, no
-            // secrets) — the admin panel loads its form from here.
-            whatsappTemplates: conf.whatsappTemplates || {},
-            // Admin method control (2026-12-08): ids only, no secrets.
-            patchMethods: conf.patchMethods || { disabledIds: [], defaultId: null },
+            // SECURITY (2026-12-10): whatsappTemplates REMOVED from the
+            // public response (admin panel form now loads them from
+            // GET /api/admin/config). Template texts are operator
+            // content, not public config.
+            // SECURITY (2026-12-10): patchMethods internal ids REMOVED —
+            // they leak the secret method names the Kammal display
+            // names exist to hide (e.g. a disabled/default id in this
+            // unauthenticated response). Clients get display names
+            // only; authorize-patch still enforces disabled methods
+            // server-side. Full ids: GET /api/admin/config.
+            patchMethods: (() => {
+                const { methodDisplayName } = require('../patch/pwaMethods');
+                const pm = conf.patchMethods || {};
+                return {
+                    disabledNames: (Array.isArray(pm.disabledIds) ? pm.disabledIds : [])
+                        .map((id) => methodDisplayName(id)),
+                    defaultName: pm.defaultId ? methodDisplayName(pm.defaultId) : null
+                };
+            })(),
             serverTime: Date.now()
         });
     } catch (e) {

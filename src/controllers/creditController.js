@@ -96,13 +96,17 @@ async function deductCredit(req, res) {
             return res.status(402).json({ success: false, error: 'Insufficient credits. Please upgrade or redeem voucher.' });
         }
 
-        // Deduct using atomic ledger service
+        // Deduct using atomic ledger service. holdGuard (2026-12-10):
+        // the held-credit check above is a stale read — the guard makes
+        // "balance covers amount + live holds, no new hold minted
+        // since" part of the atomic update itself.
         const { user: updatedUser } = await modifyCredits({
             username: targetUser,
             amount: -decAmt,
             type: 'usage_deduct',
             description: `Credit deducted for ${reason || 'video patch'}`,
-            adminUser: 'System'
+            adminUser: 'System',
+            holdGuard: { held, holdSeq: user.holdSeq }
         });
 
         // v91 (BugHunter backend F7): the stats save used to run as a whole-
@@ -223,7 +227,10 @@ async function transferCredits(req, res) {
                 description: `Sent ${amt} credit${amt === 1 ? '' : 's'} to @${receiver.username}`,
                 adminUser: 'transfer-system',
                 promoFirst: false,
-                requireTransferable: true
+                requireTransferable: true,
+                // 2026-12-10: same atomic hold guard as deduct — a hold
+                // minted after the count above must not be transferable.
+                holdGuard: { held, holdSeq: sender.holdSeq }
             });
         } catch (e) {
             if (String(e.message || '').includes('Insufficient credits')) {
@@ -369,13 +376,18 @@ async function authorizePatch(req, res) {
                 return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
             }
 
+            // SECURITY (2026-12-10): the CAS also guards credits >=
+            // held + 1 atomically — a deduct/transfer/API spend that
+            // landed after our balance read (those bump holdSeq too,
+            // see ledgerService holdGuard) can no longer leave us
+            // minting a hold on an already-spent credit.
             // Legacy docs created before holdSeq existed have NO holdSeq
             // field (the schema default only applies on creation), so a
             // plain { holdSeq: 0 } filter never matches them and authorize
             // 503s forever (device bug 2026-12-05). The $exists:false arm
             // lets a missing field win the same CAS; $inc then creates it.
             const locked = await User.findOneAndUpdate(
-                { username: target, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
+                { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
                 { $inc: { holdSeq: 1 } },
                 { new: true }
             );
@@ -639,7 +651,7 @@ async function authorizeLiveCall(req, res) {
             // Same legacy-doc guard as authorizePatch: missing holdSeq
             // must match (see note there — device bug 2026-12-05).
             const locked = await User.findOneAndUpdate(
-                { username: target, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
+                { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
                 { $inc: { holdSeq: 1 } },
                 { new: true }
             );
