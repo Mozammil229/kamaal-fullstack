@@ -43,6 +43,19 @@ describe('december special promo', () => {
         assert.equal(promo.pktDateString(new Date('2026-12-10T20:00:00Z')), '2026-12-11'); // 1 AM PKT next day
     });
 
+    it('admin endsAt Jan 5 bhi ho to offer 27 Dec par cap (JAN 5 kabhi active nahi)', () => {
+        // 28 Dec PKT: admin endsAt 5 Jan 2027 ke bawajood band.
+        assert.equal(promo.campaignState(
+            { startsAt: '2026-12-01T00:00:00+05:00', endsAt: '2027-01-05T23:59:59+05:00' },
+            new Date('2026-12-28T07:00:00Z'),
+        ).active, false);
+        // 27 Dec PKT: abhi bhi active.
+        assert.equal(promo.campaignState(
+            { startsAt: '2026-12-01T00:00:00+05:00', endsAt: '2027-01-05T23:59:59+05:00' },
+            new Date('2026-12-27T18:00:00Z'),
+        ).active, true);
+    });
+
     it('claim: roz 2 credits, doosra claim usi din band', async () => {
         const r1 = await promo.claimDailyPromo('promo-user', dec10);
         assert.equal(r1.ok, true);

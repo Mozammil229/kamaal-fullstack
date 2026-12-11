@@ -37,8 +37,12 @@ function campaignState(campaign, now = new Date()) {
     let message = c.message || 'Patch 2 videos FREE every day until 27 December.';
     if (c.startsAt || c.endsAt) {
         const t = now.getTime();
-        active = (!c.startsAt || t >= new Date(c.startsAt).getTime())
-            && (!c.endsAt || t <= new Date(c.endsAt).getTime());
+        // Offer 27 December tak hai (user order 2026-12-10): admin ne
+        // endsAt aage bhi lagaya ho (maslan 5 Jan) to Dec 27 23:59 PKT
+        // par cap — JAN 5 kabhi active na ho. New Year alag switch hai.
+        const dec27End = Date.parse(`${y}-12-27T23:59:59+05:00`);
+        const end = c.endsAt ? Math.min(new Date(c.endsAt).getTime(), dec27End) : dec27End;
+        active = (!c.startsAt || t >= new Date(c.startsAt).getTime()) && t <= end;
     } else if (m === 12 && d >= 1 && d <= 27) {
         active = true;
     }
