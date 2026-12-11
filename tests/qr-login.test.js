@@ -113,4 +113,23 @@ describe('QR login', () => {
         assert.equal(s.statusCode, 404);
         assert.equal(s.body.status, 'invalid');
     });
+
+    // QR FIX (2026-12-12): POST /pwa/auth/qr/create must pass the
+    // csrfGuard even when the browser holds a STALE kamaal_access
+    // cookie and sends no CSRF header (qrCreate sends none) — else
+    // the QR image never appears and the screen shows "Session
+    // expired. Please login again." (403 CSRF_INVALID).
+    it('csrfGuard lets qr/create through with a stale access cookie and no CSRF header', async () => {
+        const { csrfGuard } = require('../src/middleware/csrfGuard');
+        let nextCalled = false;
+        const req = {
+            method: 'POST',
+            path: '/pwa/auth/qr/create',
+            headers: { cookie: 'kamaal_access=stale-expired-token' }
+        };
+        const r = res();
+        csrfGuard(req, r, () => { nextCalled = true; });
+        assert.equal(nextCalled, true);
+        assert.equal(r.statusCode, 200);
+    });
 });
