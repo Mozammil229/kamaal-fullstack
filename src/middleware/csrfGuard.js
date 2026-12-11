@@ -36,18 +36,6 @@ const EXEMPT_PATHS = new Set([
     // requires a valid legacy Bearer token, so a cross-site POST
     // without the token cannot use it.
     'POST /pwa/auth/exchange',
-    // PASSKEY (2026-12-10): session-establishing like login — the
-    // biometric assertion itself is the credential.
-    'POST /pwa/auth/passkey/login/options',
-    'POST /pwa/auth/passkey/login/verify',
-    // QR LOGIN (2026-12-12): POST /pwa/auth/qr/create mints an
-    // unauthenticated pending row (public, rate-limited, like login).
-    // Without this, a browser holding a STALE kamaal_access cookie
-    // (expired 15-min access token, no CSRF header — qrCreate sends
-    // none) got 403 CSRF_INVALID, so the QR image never appeared and
-    // the login screen showed "Session expired. Please login again."
-    // Approve stays guarded (authedPost + authenticateUser).
-    'POST /pwa/auth/qr/create',
     'POST /admin/login',
     'POST /auth/login',
     'POST /login',
