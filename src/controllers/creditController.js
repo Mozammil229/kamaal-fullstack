@@ -924,8 +924,16 @@ async function redeemKey(req, res) {
 
         return res.json({
             success: true,
-            message: `Success! Granted ${voucher.credits} credits & ${mappedPlan} VIP Plan.`,
+            // Credits-only voucher (isPro false) grants NO plan — the
+            // message must not claim a VIP Plan it did not grant
+            // (2026-12-12 watch: message used to say "& monthly VIP
+            // Plan" for every voucher). `added` is the granted amount
+            // the PWA toast reads (used to be absent -> "+0 credits").
+            message: voucher.isPro
+                ? `Success! Granted ${voucher.credits} credits & ${mappedPlan} VIP Plan.`
+                : `Success! Granted ${voucher.credits} credits.`,
             credits: updated.credits,
+            added: Number(voucher.credits) || 0,
             isPro: effectivePremium(updated),
             plan: updated.proPlan
         });
@@ -1024,6 +1032,15 @@ async function submitPaymentProof(req, res) {
     // behaviour (admin verifies manually at approval).
     const plan = String(requestedPlan || 'PRO').toUpperCase();
     const pkg = PLAN_PACKAGES[plan];
+    // FAIL CLOSED (2026-12-12 watch): an unknown requestedPlan used to
+    // sail through (no price check, requestedCredits fell back to PRO's
+    // 500) and admin-approve then mapped it to 'monthly' Premium via
+    // mapPlanToEnum's unknown-vocabulary default. Only the sold
+    // packages + valid proPlan enum values are accepted; anything else
+    // is 400 before any DB work. Real client sends 'PRO' only.
+    if (!pkg && !require('../services/planService').isValidProPlan(plan)) {
+        return res.status(400).json({ success: false, error: 'Unknown package. Please choose a valid package.' });
+    }
     if (pkg && pkg.price != null && Number(amount) !== pkg.price) {
         return res.status(400).json({
             success: false,

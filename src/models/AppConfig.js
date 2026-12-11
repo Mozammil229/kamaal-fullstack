@@ -83,13 +83,13 @@ const AppConfigSchema = new mongoose.Schema({
     },
     // DECEMBER SPECIAL (2026-12-10) — admin-controlled promo campaign +
     // in-app notification bar. Campaign: popup on open, daily free
-    // credits (expire 24h), default window 1-25 December (service
+    // credits (expire 24h), default window 1-27 December (service
     // computes the current year's window when startsAt/endsAt null).
     // New Year campaign stays OFF until admin turns it on.
     promoCampaign: {
         enabled: { type: Boolean, default: true },
         title: { type: String, default: 'December Special' },
-        message: { type: String, default: 'Patch 2 videos FREE every day until 25 December.' },
+        message: { type: String, default: 'Patch 2 videos FREE every day until 27 December.' },
         dailyCredits: { type: Number, default: 2 },
         startsAt: { type: Date, default: null },
         endsAt: { type: Date, default: null },

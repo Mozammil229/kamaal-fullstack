@@ -156,4 +156,23 @@ describe('submitPaymentProof price enforcement (pre-DB)', () => {
         }), res);
         assert.equal(res.statusCode, 503);
     });
+
+    it('rejects unknown requestedPlan with 400 (fail closed, pre-DB)', async () => {
+        // Unknown vocabulary used to sail through and map to 'monthly'
+        // Premium at admin-approve time via mapPlanToEnum's default.
+        const res = mockRes();
+        await submitPaymentProof(mockReq({
+            method: 'jazzcash', transactionId: VALID_TID, amount: 500, requestedPlan: 'FOO'
+        }), res);
+        assert.equal(res.statusCode, 400);
+        assert.match(res.body.error, /Unknown package/);
+    });
+
+    it('accepts a valid proPlan enum value (reaches 503 DB guard)', async () => {
+        const res = mockRes();
+        await submitPaymentProof(mockReq({
+            method: 'jazzcash', transactionId: VALID_TID, amount: 500, requestedPlan: 'monthly'
+        }), res);
+        assert.equal(res.statusCode, 503);
+    });
 });
