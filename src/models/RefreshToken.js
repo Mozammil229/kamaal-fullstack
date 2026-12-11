@@ -18,6 +18,11 @@ const RefreshTokenSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     familyId: { type: String, required: true, index: true },
     expiresAt: { type: Date, required: true },
+    // 30-day session cap (2026-12-11): fixed expiry of the whole login
+    // family, set at login and NEVER extended by rotation. Without this,
+    // every refresh minted a fresh +30d row and an active user never
+    // logged out. Rotation only shortens expiresAt towards this cap.
+    familyExpiresAt: { type: Date, default: null },
     revokedAt: { type: Date, default: null },
     replacedByHash: { type: String, default: null },
     createdAt: { type: Date, default: Date.now }

@@ -4,13 +4,17 @@
 // (User model, username/password). Do NOT confuse with the patcher-site
 // WebUser system (src/controllers/webAuthController.js) — different product.
 //
-// Sessions:
+// Sessions (fixed 30-day cap, 2026-12-11):
 //   - Short-lived access JWT (15 min, same claims as generateToken plus
 //     typ:'pwa-access') in httpOnly cookie `kamaal_access` (Path=/api).
 //   - Opaque rotating refresh token in httpOnly cookie `kamaal_refresh`
 //     (Path=/api/pwa/auth). Only its SHA-256 hash is stored, in a family
 //     (familyId) so reuse of an already-rotated token revokes the whole
-//     family.
+//     family. The family has a FIXED 30-day expiry from login
+//     (familyExpiresAt, set once at login, never extended by rotation):
+//     after 30 days the refresh call 401s and the app shows the login
+//     screen again — "month long logout". Within the 30 days the app
+//     auto-logs-in on launch (silent refresh) straight to the home page.
 //   - Double-submit CSRF token in cookie `kamaal_csrf` (NOT httpOnly,
 //     Path=/), checked by src/middleware/csrfGuard.js.
 // NO token value is ever returned in a response body, and NO token value
@@ -97,11 +101,15 @@ function createPwaAuthHandlers(deps = {}) {
         const csrfValue = crypto.randomBytes(32).toString('hex');
         const accessToken = signAccessToken(user);
         const now = new Date();
+        // Fixed 30-day family cap from THIS login — rotation must never
+        // extend it (see header comment).
+        const familyExpiresAt = new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000);
         await RefreshTokenModel.create({
             tokenHash: sha256Hex(refreshValue),
             userId: user._id,
             familyId,
-            expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
+            expiresAt: familyExpiresAt,
+            familyExpiresAt,
             revokedAt: null,
             replacedByHash: null,
             createdAt: now
@@ -199,6 +207,22 @@ function createPwaAuthHandlers(deps = {}) {
             if (!row || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) {
                 return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
             }
+            // FIXED 30-day family cap (2026-12-11): the session ends 30
+            // days after LOGIN, however often it was refreshed. Pre-cap
+            // rows have no familyExpiresAt — fall back to createdAt+TTL,
+            // else the row's own expiry (same sliding behaviour as before).
+            const ttlMs = refreshTtlDays() * 24 * 60 * 60 * 1000;
+            const familyEnd = row.familyExpiresAt
+                ? new Date(row.familyExpiresAt).getTime()
+                : (row.createdAt ? new Date(row.createdAt).getTime() + ttlMs
+                    : new Date(row.expiresAt).getTime());
+            if (Date.now() >= familyEnd) {
+                await RefreshTokenModel.updateMany(
+                    { familyId: row.familyId },
+                    { $set: { revokedAt: new Date() } }
+                );
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+            }
             // REUSE DETECTED: this token was already rotated away. Revoke
             // the WHOLE family — the token was likely stolen.
             if (row.revokedAt || row.replacedByHash) {
@@ -241,7 +265,10 @@ function createPwaAuthHandlers(deps = {}) {
                 tokenHash: newHash,
                 userId: row.userId,
                 familyId: row.familyId,
-                expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
+                // Rotation never extends the family: new row ends at the
+                // earlier of (now + TTL) and the fixed family cap.
+                expiresAt: new Date(Math.min(now.getTime() + ttlMs, familyEnd)),
+                familyExpiresAt: new Date(familyEnd),
                 revokedAt: null,
                 replacedByHash: null,
                 createdAt: now
@@ -458,11 +485,13 @@ async function issueSessionForUser(res, req, user) {
     const refreshValue = crypto.randomBytes(32).toString('hex');
     const csrfValue = crypto.randomBytes(32).toString('hex');
     const now = new Date();
+    const familyExpiresAt = new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000);
     await DefaultRefreshToken.create({
         tokenHash: sha256Hex(refreshValue),
         userId: user._id,
         familyId: crypto.randomUUID(),
-        expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
+        expiresAt: familyExpiresAt,
+        familyExpiresAt,
         revokedAt: null,
         replacedByHash: null,
         createdAt: now
