@@ -9,6 +9,7 @@ const express = require('express');
 const router = express.Router();
 const pwaAuthController = require('../controllers/pwaAuthController');
 const passkeyController = require('../controllers/passkeyController');
+const qrLoginController = require('../controllers/qrLoginController');
 const { authenticateUser } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 
@@ -66,6 +67,17 @@ router.post('/passkey/login/options', pwaPasskeyLimit, passkeyController.loginOp
 router.post('/passkey/login/verify', pwaPasskeyLimit, passkeyController.loginVerify);
 router.get('/passkey/list', authenticateUser, passkeyController.list);
 router.delete('/passkey/:id', authenticateUser, passkeyController.remove);
+// QR LOGIN (2026-12-11) — WhatsApp-Web style. create/status are
+// session-establishing (no session exists yet); approve needs a live
+// session on the phone + CSRF header (authedPost on the client).
+const pwaQrLimit = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    message: 'Too many QR login attempts. Try again in a minute.'
+});
+router.post('/qr/create', pwaQrLimit, qrLoginController.create);
+router.get('/qr/:qrId/status', qrLoginController.status);
+router.post('/qr/:qrId/approve', pwaQrLimit, authenticateUser, qrLoginController.approve);
 router.post('/logout', pwaAuthController.logoutAuth, pwaAuthController.logout);
 router.post('/logout-everywhere', pwaAuthController.logoutAuth, pwaAuthController.logoutEverywhere);
 
