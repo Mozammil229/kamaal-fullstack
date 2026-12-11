@@ -199,13 +199,16 @@ function createPwaAuthHandlers(deps = {}) {
         }
         const presented = parseCookies(req)[REFRESH_COOKIE];
         if (!presented) {
-            return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+            // SMART LOGOUT (2026-12-12): frontend ko wajah batao taake
+            // sirf asal session-khatam par logout ho — transient fail
+            // (network/DB) par nahi. SESSION_MISSING = cookie hi nahi.
+            return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_MISSING' });
         }
         try {
             const oldHash = sha256Hex(presented);
             const row = await RefreshTokenModel.findOne({ tokenHash: oldHash });
             if (!row || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) {
-                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_EXPIRED' });
             }
             // FIXED 30-day family cap (2026-12-11): the session ends 30
             // days after LOGIN, however often it was refreshed. Pre-cap
@@ -221,7 +224,7 @@ function createPwaAuthHandlers(deps = {}) {
                     { familyId: row.familyId },
                     { $set: { revokedAt: new Date() } }
                 );
-                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_EXPIRED' });
             }
             // REUSE DETECTED: this token was already rotated away. Revoke
             // the WHOLE family — the token was likely stolen.
@@ -231,12 +234,12 @@ function createPwaAuthHandlers(deps = {}) {
                     { familyId: row.familyId },
                     { $set: { revokedAt: now } }
                 );
-                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_REVOKED' });
             }
 
             const user = await UserModel.findById(row.userId);
             if (!user || user.status === 'banned') {
-                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_REVOKED' });
             }
 
             const newValue = crypto.randomBytes(32).toString('hex');
@@ -259,7 +262,7 @@ function createPwaAuthHandlers(deps = {}) {
                     { familyId: row.familyId },
                     { $set: { revokedAt: new Date() } }
                 );
-                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR, errorCode: 'SESSION_REVOKED' });
             }
             await RefreshTokenModel.create({
                 tokenHash: newHash,
