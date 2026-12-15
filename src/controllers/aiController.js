@@ -191,6 +191,12 @@ async function chat(req, res) {
             const elapsedSec = Math.min(3600, Math.max(1, Math.round((Date.now() - t0) / 1000)));
             aiUsage.addUsage(username, dbUser.displayKamalId || '', elapsedSec, dbUser).catch(() => {});
         }
+        // P3 #65/#80: token gintee har user par (Premium bhi, taake cost
+        // dashboard asal ho). Andaza hai (chars/4), bill nahi.
+        if (!isStructured && username && dbUser) {
+            aiUsage.recordTokens(username, dbUser.displayKamalId || '',
+                `${effectivePrompt}\n${message}`, reply).catch(() => {});
+        }
         // AI MEMORY EXTRACTION (2026-10-20): fire-and-forget AFTER the
         // reply is sent — never blocks or fails the chat response. Learns
         // durable facts the user stated about themselves (PRO + enabled

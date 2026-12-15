@@ -40,6 +40,15 @@ router.get('/payments/purge-screenshots', cronOnlyAuth, adminController.purgePay
 // Protected Admin Endpoints
 router.use(requireAdminAuth);
 router.get('/telemetry', adminController.getTelemetry);
+// P3 #80 AI cost dashboard (admin-only, requireAdminAuth upar laga hai).
+router.get('/ai-cost', async (req, res) => {
+    try {
+        const aiUsage = require('../services/aiUsageService');
+        res.json({ success: true, ...(await aiUsage.costDashboardToday()) });
+    } catch (e) {
+        res.status(500).json({ success: false, error: 'Cost dashboard failed.' });
+    }
+});
 router.get('/users', adminController.getUsers);
 router.post('/user/update', adminController.updateUser);
 // ADMIN SET PASSWORD (2026-12-06): panel sets a user's new password

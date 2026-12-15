@@ -14,6 +14,9 @@ const AiUsageSchema = new mongoose.Schema({
     // resets at midnight PKT because a new day = a new document.
     date: { type: String, required: true },
     secondsUsed: { type: Number, default: 0 },
+    // P3 #65/#80: token gintee (chars/4 andaza, estimate hai bill nahi).
+    tokensIn: { type: Number, default: 0 },
+    tokensOut: { type: Number, default: 0 },
     updatedAt: { type: Date, default: Date.now },
 });
 
