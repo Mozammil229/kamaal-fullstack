@@ -4,16 +4,16 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { LATEST_VERSION_CODE, LATEST_VERSION_NAME, isValidVersionName } = require('../src/config/appVersion');
 
-test('latest version constants match shipped app 143/1.0.142', () => {
-    assert.strictEqual(LATEST_VERSION_CODE, 143);
-    assert.strictEqual(LATEST_VERSION_NAME, '1.0.142');
+test('latest version constants match shipped app 144/1.0.143', () => {
+    assert.strictEqual(LATEST_VERSION_CODE, 144);
+    assert.strictEqual(LATEST_VERSION_NAME, '1.0.143');
 });
 
 test('isValidVersionName accepts semver, rejects free text', () => {
-    assert.strictEqual(isValidVersionName('1.0.142'), true);
+    assert.strictEqual(isValidVersionName('1.0.143'), true);
     assert.strictEqual(isValidVersionName(' 2.0.0 '), true);
     assert.strictEqual(isValidVersionName('3.5.044'), true); // shape ok; value is admin's call
-    assert.strictEqual(isValidVersionName('v143'), false);
+    assert.strictEqual(isValidVersionName('v144'), false);
     assert.strictEqual(isValidVersionName('latest'), false);
     assert.strictEqual(isValidVersionName(''), false);
     assert.strictEqual(isValidVersionName(null), false);
