@@ -91,7 +91,7 @@ async function getAppConfig(req, res) {
             success: true,
             maintenance: conf.maintenance,
             minAppVersion: conf.minAppVersion,
-            latestAppVersion: conf.latestAppVersion,
+            latestAppVersion: LATEST_VERSION_NAME, // single source; stale DB value (3.5.044) must not override shipped version
             forceUpdate: conf.forceUpdate,
             updateUrl: conf.updateUrl,
             updateNotes: conf.updateNotes,
@@ -150,7 +150,7 @@ async function getAppVersion(req, res) {
         const conf = await getActiveConfig();
         return res.json({
             versionCode: LATEST_VERSION_CODE,
-            versionName: isValidVersionName(conf?.latestAppVersion) ? conf.latestAppVersion.trim() : LATEST_VERSION_NAME,
+            versionName: LATEST_VERSION_NAME, // single source (deploy 2026-12-15: DB held stale 3.5.044)
             downloadUrl: conf?.updateUrl || '',
             forceUpdate: !!conf?.forceUpdate,
             message: conf?.updateNotes || ''
