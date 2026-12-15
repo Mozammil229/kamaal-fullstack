@@ -18,10 +18,18 @@ const deviceResolveRateLimit = rateLimit({
     max: 20,
     message: 'Too many device lookups. Try again in a minute.'
 });
+const { authenticateUser } = require('../middleware/auth');
 
 // PHASE B — Kamal ID device identity. Mounted at /api/device in app.js
 // (matches the existing /api/* convention — no /v1 prefix).
 router.post('/register', deviceRegisterRateLimit, deviceController.registerDevice);
 router.post('/resolve', deviceResolveRateLimit, deviceController.resolveDevice);
+
+// P5 A3 — phone-to-phone relay (auth + apne bound devices + consent).
+router.post('/relay/consent', authenticateUser, deviceController.relayConsent);
+router.get('/relay/devices', authenticateUser, deviceController.relayDevices);
+router.post('/relay/send', authenticateUser, deviceController.relaySend);
+router.get('/relay/poll', authenticateUser, deviceController.relayPoll);
+router.post('/relay/ack', authenticateUser, deviceController.relayAck);
 
 module.exports = router;

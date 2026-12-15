@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const Device = require('../models/Device');
+const RelayCommand = require('../models/RelayCommand');
 const User = require('../models/User');
 
 /**
@@ -125,4 +126,114 @@ async function resolveDevice(req, res) {
     }
 }
 
-module.exports = { registerDevice, resolveDevice };
+// ---- P5 A3 phone-to-phone relay (2026-12-15) ----
+// Sirf apne account ke bound devices; target ka relay consent lazmi.
+// Identity hamesha verified JWT se (req.user), client username kabhi nahi.
+
+async function currentUser(req) {
+    const username = req.user && (req.user.username || req.user.sub);
+    if (!username) return null;
+    return User.findOne({ username: String(username).trim(), status: 'active' });
+}
+
+async function ownDevice(user, deviceHash) {
+    if (!user || !deviceHash) return null;
+    return Device.findOne({ deviceHash, userId: user._id });
+}
+
+/** POST /api/device/relay/consent {deviceHash, enabled} — apna consent on/off. */
+async function relayConsent(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const deviceHash = cleanStr((req.body || {}).deviceHash, 128).trim();
+    const device = await ownDevice(user, deviceHash);
+    if (!device) return res.status(404).json({ success: false, error: 'Ye device aap ke account se bound nahi hai.' });
+    device.relayEnabled = !!(req.body || {}).enabled;
+    device.lastSeenAt = new Date();
+    await device.save();
+    return res.json({ success: true, relayEnabled: device.relayEnabled });
+}
+
+/** GET /api/device/relay/devices — apne bound devices ki list. */
+async function relayDevices(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const devices = await Device.find({ userId: user._id })
+        .select('deviceHash displayId model relayEnabled lastSeenAt').lean();
+    return res.json({ success: true, devices });
+}
+
+/** POST /api/device/relay/send {fromDeviceHash, toDeviceHash, command} */
+async function relaySend(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const body = req.body || {};
+    const fromHash = cleanStr(body.fromDeviceHash, 128).trim();
+    const toHash = cleanStr(body.toDeviceHash, 128).trim();
+    const command = cleanStr(body.command, 500).trim();
+    if (!fromHash || !toHash || !command) {
+        return res.status(400).json({ success: false, error: 'fromDeviceHash, toDeviceHash aur command lazmi hain.' });
+    }
+    if (fromHash === toHash) {
+        return res.status(400).json({ success: false, error: 'Apne hi device ko relay nahi hota.' });
+    }
+    const from = await ownDevice(user, fromHash);
+    const to = await ownDevice(user, toHash);
+    if (!from || !to) {
+        return res.status(404).json({ success: false, error: 'Dono devices aap ke account se bound hone chahiye.' });
+    }
+    if (!to.relayEnabled) {
+        return res.status(403).json({ success: false, error: 'Doosre phone par relay band hai — wahan setting se on karein.' });
+    }
+    const cmd = await RelayCommand.create({
+        userId: user._id, fromDeviceHash: fromHash, toDeviceHash: toHash, command,
+    });
+    return res.json({ success: true, id: String(cmd._id), status: cmd.status });
+}
+
+/** GET /api/device/relay/poll?deviceHash= — apne liye pending commands. */
+async function relayPoll(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const deviceHash = cleanStr(req.query.deviceHash, 128).trim();
+    const device = await ownDevice(user, deviceHash);
+    if (!device) return res.status(404).json({ success: false, error: 'Ye device aap ke account se bound nahi hai.' });
+    if (!device.relayEnabled) return res.json({ success: true, commands: [], relayEnabled: false });
+    const commands = await RelayCommand.find({
+        userId: user._id, toDeviceHash: deviceHash, status: 'pending',
+    }).sort({ createdAt: 1 }).limit(10).lean();
+    return res.json({
+        success: true, relayEnabled: true,
+        commands: commands.map((c) => ({ id: String(c._id), command: c.command, createdAt: c.createdAt })),
+    });
+}
+
+/** POST /api/device/relay/ack {id, status: done|refused, result} */
+async function relayAck(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const body = req.body || {};
+    const status = body.status === 'refused' ? 'refused' : 'done';
+    const cmd = await RelayCommand.findOneAndUpdate(
+        { _id: cleanStr(body.id, 64).trim(), userId: user._id, status: 'pending' },
+        { $set: { status, result: cleanStr(body.result, 500) } },
+        { new: true },
+    ).catch(() => null);
+    if (!cmd) return res.status(404).json({ success: false, error: 'Command nahi mila.' });
+    return res.json({ success: true, status: cmd.status });
+}
+
+module.exports = {
+    registerDevice, resolveDevice,
+    relayConsent, relayDevices, relaySend, relayPoll, relayAck,
+};

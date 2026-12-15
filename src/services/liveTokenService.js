@@ -259,6 +259,12 @@ const LIVE_TOOLS = [
                 description: 'Search the internet for the latest news about a topic and report the headlines. Use when the user asks about a specific topic\'s news. Returns numbered headlines with sources — speak them briefly, naming the source; report ONLY what the tool returned, never invent.',
                 parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'News topic to search, e.g. \'Imran Khan\', \'petrol price\', \'Pakistan cricket\'' } }, required: ['query'] }
             },
+            {
+                // P5 A11 — shop price live search (app mirror).
+                name: 'shop_search',
+                description: 'Search the live web for a product\'s price in Pakistan and report ONLY the price found in search results, saying clearly it is the search price and may differ per shop. Use when the user asks \'is ki price kya hai\' / \'kitne ka hai\'. NEVER guess or invent a price; if the tool finds none, say so honestly.',
+                parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'Product name to search, e.g. \'Infinix Note 50\', \'wireless earbuds\'' } }, required: ['query'] }
+            },
             // Recovery Phase 3 Step 6 (C-02, 2026-12-01) — the 9 declared
             // tools that were BLOCKED app-side because this token list
             // never named them. Mirrors the app's VoxLiveTools

@@ -32,6 +32,8 @@ const donutRoutes = require('./routes/donutRoutes');
 // router.use(authenticateUser) would 401 these open endpoints).
 const newsRoutes = require('./routes/newsRoutes');
 const deviceRoutes = require('./routes/deviceRoutes');
+// P5 A11 — shop price live search: GET /api/shop/search?q= (auth).
+const shopRoutes = require('./routes/shopRoutes');
 const referralRoutes = require('./routes/referralRoutes');
 // PHASE F — server-side patcher: POST /api/patch/request, POST /api/patch/apply.
 const patchRoutes = require('./routes/patchRoutes');
@@ -159,6 +161,8 @@ app.use('/api/flow', flowSyncRoutes);
 app.use('/api', donutRoutes);
 // NEWS MODE: /api/news + /api/news/search (public; see newsRoutes.js).
 app.use('/api', newsRoutes);
+// P5 A11 shop search (auth inside route).
+app.use('/api', shopRoutes);
 // MULTI-AGENT P1 — ops audit trail: POST/GET /api/ops/audit (internal key
 // or admin JWT; see opsRoutes.js). Mounted BEFORE socialRoutes on purpose —
 // same reason as donutRoutes above: socialRoutes' blanket

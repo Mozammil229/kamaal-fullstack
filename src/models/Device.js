@@ -19,7 +19,10 @@ const DeviceSchema = new mongoose.Schema({
     firstSeenAt: { type: Date, default: Date.now },
     lastSeenAt: { type: Date, default: Date.now },
     model: { type: String, default: '' },
-    appVersion: { type: String, default: '' }
+    appVersion: { type: String, default: '' },
+    // P5 A3 — relay consent: is device ko doosre apne device se
+    // command mil sakta hai ya nahi. Default band; user khud on kare.
+    relayEnabled: { type: Boolean, default: false }
 });
 
 module.exports = mongoose.models.Device || mongoose.model('Device', DeviceSchema);
