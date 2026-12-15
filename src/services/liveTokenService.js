@@ -435,6 +435,22 @@ const LIVE_TOOLS = [
                 name: 'update_profile',
                 description: 'Save, correct or delete ONE user profile fact (name, preferred name, city, country, language) — ONLY from what the user explicitly stated, in their own words. Use when the user says \'mera naam Y hai\' (field=name), \'mujhe Y bulao / mera pasandeeda naam Y hai\' (field=preferred_name), \'main X mein rehta hoon / mera sheher X hai\' (field=city), \'mera mulk X hai\' (field=country), \'meri zuban X hai\' (field=language), \'mera sheher delete karo\' (action=delete_field), or \'mera profile delete karo\' (action=delete_all). NEVER save a guessed or inferred fact — if you are not sure which field the user meant, ASK which one, never pick yourself. After saving, confirm back old to new (\'pehle X tha, ab Y kar diya\'). Deletes ALWAYS need the user\'s explicit confirmation first — the system will ask. Exact home address is never a profile field — never ask for it, never save it here.',
                 parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', description: 'set, delete_field or delete_all' }, field: { type: 'STRING', description: 'name, preferred_name, city, country or language (for set/delete_field)' }, value: { type: 'STRING', description: 'The exact value the user stated, in their words (for set)' } }, required: ['action'] }
+            },
+            {
+                // P6 Device Brain (2026-12-15) — app mirror, deploy = owner's word.
+                name: 'capability_discover',
+                description: 'Check what this phone can actually do for an outcome BEFORE answering. Use whenever you might say you cannot do something, or the user asks about battery, storage, RAM, sensors, files, calls, SMS, torch, airplane mode or any device capability. Returns real routes with permission status and the selected route. NEVER say \'main nahi kar sakta\' without calling this first; if a route needs permission, ask for it and guide the user to settings, then do the work.',
+                parameters: { type: 'OBJECT', properties: { outcome: { type: 'STRING', description: 'What the user wants done' } }, required: ['outcome'] }
+            },
+            {
+                name: 'task_status',
+                description: 'Check the real status of a background task running on the phone. COMPLETED is not VERIFIED — report the exact state, never claim success before VERIFIED.',
+                parameters: { type: 'OBJECT', properties: { task_id: { type: 'STRING', description: 'Task id from brain_delegate. Empty = latest task.' } } }
+            },
+            {
+                name: 'brain_delegate',
+                description: 'Give work to the background worker that runs inside the phone (collect, diagnostic or external-agent work). Chain: next_step runs automatically after the first task completes AND verifies. Returns a task_id; never claim done until task_status says VERIFIED.',
+                parameters: { type: 'OBJECT', properties: { title: { type: 'STRING', description: 'Short task title in the user\'s words' }, kind: { type: 'STRING', description: 'collect, diagnostic or external (default external)' }, payload: { type: 'STRING', description: 'Extra detail, e.g. diagnostic command' }, next_step: { type: 'STRING', description: 'Optional chained next step' } }, required: ['title'] }
             }
         ]
     }
