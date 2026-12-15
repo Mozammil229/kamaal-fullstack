@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { LATEST_VERSION_NAME } = require('../config/appVersion');
 
 const AppConfigSchema = new mongoose.Schema({
     key: { type: String, default: 'global_config', unique: true },
@@ -10,7 +11,7 @@ const AppConfigSchema = new mongoose.Schema({
         allowAdmins: { type: Boolean, default: true }
     },
     minAppVersion: { type: String, default: '1.0.0' },
-    latestAppVersion: { type: String, default: '1.0.0' },
+    latestAppVersion: { type: String, default: LATEST_VERSION_NAME }, // P2 M1 single source
     updateUrl: { type: String, default: '' },
     updateNotes: { type: String, default: 'Performance improvements and bug fixes.' },
     forceUpdate: { type: Boolean, default: false },

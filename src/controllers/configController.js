@@ -1,4 +1,5 @@
 const AppConfig = require('../models/AppConfig');
+const { LATEST_VERSION_CODE, LATEST_VERSION_NAME, isValidVersionName } = require('../config/appVersion');
 const { serverError } = require('../utils/serverError');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 
@@ -13,7 +14,7 @@ let localConfig = {
         allowAdmins: true
     },
     minAppVersion: '1.0.0',
-    latestAppVersion: '1.0.0',
+    latestAppVersion: LATEST_VERSION_NAME, // P2 M1: single source (config/appVersion.js)
     updateUrl: '',
     updateNotes: 'Performance improvements and bug fixes.',
     forceUpdate: false,
@@ -140,20 +141,16 @@ async function getAppConfig(req, res) {
 // the installed versionCode against this payload. Contract (Android
 // AppVersionResponse, parsed as the BARE body — no success envelope):
 // { versionCode, versionName, downloadUrl, forceUpdate, message }.
-// Latest shipped release: versionCode 143 / "1.0.142" (2026-12-07, v143
-// shipped Android build; M1 gate fix — was 92 / "1.0.91" from 2026-10-28
-// while the shipped APK had moved to 143/1.0.142 and AppConfig
-// latestAppVersion to "3.5.044").
-// Bump LATEST_VERSION_CODE / LATEST_VERSION_NAME when a newer APK ships.
-const LATEST_VERSION_CODE = 143;
-const LATEST_VERSION_NAME = '1.0.142';
+// P2 M1: version constants live in config/appVersion.js (single source).
+// A valid admin-set DB latestAppVersion overrides the name; the code
+// stays the shipped constant so update comparison never goes backwards.
 
 async function getAppVersion(req, res) {
     try {
         const conf = await getActiveConfig();
         return res.json({
             versionCode: LATEST_VERSION_CODE,
-            versionName: LATEST_VERSION_NAME,
+            versionName: isValidVersionName(conf?.latestAppVersion) ? conf.latestAppVersion.trim() : LATEST_VERSION_NAME,
             downloadUrl: conf?.updateUrl || '',
             forceUpdate: !!conf?.forceUpdate,
             message: conf?.updateNotes || ''

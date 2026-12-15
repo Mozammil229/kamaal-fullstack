@@ -946,6 +946,14 @@ async function updateConfig(req, res) {
             }
         }
     }
+    // P2 M1: version fields must be semver (x.y.z) — a free-text value
+    // like "3.5.044" once reached the DB and broke update comparison.
+    const { isValidVersionName } = require('../config/appVersion');
+    for (const [field, value] of [['minAppVersion', minAppVersion], ['latestAppVersion', latestAppVersion]]) {
+        if (value !== undefined && !isValidVersionName(String(value))) {
+            return res.status(400).json({ success: false, error: field + ' must be a version like 1.0.142.' });
+        }
+    }
 
     try {
         // v91 (BugHunter DB P1-9): get-or-create via atomic upsert — the old
