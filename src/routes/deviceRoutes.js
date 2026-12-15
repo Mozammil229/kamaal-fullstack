@@ -32,4 +32,10 @@ router.post('/relay/send', authenticateUser, deviceController.relaySend);
 router.get('/relay/poll', authenticateUser, deviceController.relayPoll);
 router.post('/relay/ack', authenticateUser, deviceController.relayAck);
 
+// P8 D18/D19 — Lost Phone + Baby Monitor (deploy + Firebase owed).
+router.post('/lost/consent', authenticateUser, deviceController.lostConsent);
+router.post('/lost/send', authenticateUser, deviceController.lostSend);
+router.get('/lost/poll', authenticateUser, deviceController.lostPoll);
+router.post('/lost/ack', authenticateUser, deviceController.lostAck);
+
 module.exports = router;

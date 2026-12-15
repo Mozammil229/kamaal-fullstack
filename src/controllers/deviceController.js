@@ -3,6 +3,7 @@ const env = require('../config/env');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 const Device = require('../models/Device');
 const RelayCommand = require('../models/RelayCommand');
+const LostPhoneCommand = require('../models/LostPhoneCommand');
 const User = require('../models/User');
 
 /**
@@ -233,7 +234,78 @@ async function relayAck(req, res) {
     return res.json({ success: true, status: cmd.status });
 }
 
+/** P8 D18/D19 — Lost Phone + Baby Monitor commands (deploy owed).
+ *  Sirf apne bound device ko, sirf jab wahan lostEnabled ON ho.
+ *  FCM jagana Firebase setup ke baad; abhi poll-based hai. */
+async function lostConsent(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const body = req.body || {};
+    const device = await ownDevice(user, cleanStr(body.deviceHash, 128).trim());
+    if (!device) return res.status(404).json({ success: false, error: 'Ye device aap ke account se bound nahi hai.' });
+    device.lostEnabled = body.enabled === true;
+    await device.save();
+    return res.json({ success: true, lostEnabled: device.lostEnabled });
+}
+
+async function lostSend(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const body = req.body || {};
+    const kind = cleanStr(body.kind, 32).trim();
+    if (!['ring', 'location', 'baby_start', 'baby_stop'].includes(kind)) {
+        return res.status(400).json({ success: false, error: 'kind ring/location/baby_start/baby_stop mein se ho.' });
+    }
+    const to = await ownDevice(user, cleanStr(body.toDeviceHash, 128).trim());
+    if (!to) return res.status(404).json({ success: false, error: 'Ye device aap ke account se bound nahi hai.' });
+    if (!to.lostEnabled) {
+        return res.status(403).json({ success: false, error: 'Us phone par Lost Phone band hai — wahan setting se on karein.' });
+    }
+    const cmd = await LostPhoneCommand.create({
+        userId: user._id, toDeviceHash: to.deviceHash, kind,
+    });
+    return res.json({ success: true, id: String(cmd._id), kind,
+        note: 'Command queue mein hai. FCM jagana Firebase setup ke baad hoga.' });
+}
+
+async function lostPoll(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const deviceHash = cleanStr(req.query.deviceHash, 128).trim();
+    const device = await ownDevice(user, deviceHash);
+    if (!device) return res.status(404).json({ success: false, error: 'Ye device aap ke account se bound nahi hai.' });
+    if (!device.lostEnabled) return res.json({ success: true, commands: [], lostEnabled: false });
+    const commands = await LostPhoneCommand.find({
+        userId: user._id, toDeviceHash: deviceHash, status: 'pending',
+    }).sort({ createdAt: 1 }).limit(10).lean();
+    return res.json({ success: true, lostEnabled: true,
+        commands: commands.map((c) => ({ id: String(c._id), kind: c.kind, createdAt: c.createdAt })) });
+}
+
+async function lostAck(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) return res.status(503).json({ success: false, error: 'Database offline.' });
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ success: false, error: 'Login required.' });
+    const body = req.body || {};
+    const status = body.status === 'refused' ? 'refused' : 'done';
+    const cmd = await LostPhoneCommand.findOneAndUpdate(
+        { _id: cleanStr(body.id, 64).trim(), userId: user._id, status: 'pending' },
+        { $set: { status, result: cleanStr(body.result, 500) } },
+        { new: true },
+    ).catch(() => null);
+    if (!cmd) return res.status(404).json({ success: false, error: 'Command nahi mila.' });
+    return res.json({ success: true, status: cmd.status });
+}
+
 module.exports = {
     registerDevice, resolveDevice,
     relayConsent, relayDevices, relaySend, relayPoll, relayAck,
+    lostConsent, lostSend, lostPoll, lostAck,
 };

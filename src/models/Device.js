@@ -22,7 +22,9 @@ const DeviceSchema = new mongoose.Schema({
     appVersion: { type: String, default: '' },
     // P5 A3 — relay consent: is device ko doosre apne device se
     // command mil sakta hai ya nahi. Default band; user khud on kare.
-    relayEnabled: { type: Boolean, default: false }
+    relayEnabled: { type: Boolean, default: false },
+    // P8 D18 Lost Phone consent (default OFF, wajah screen app mein).
+    lostEnabled: { type: Boolean, default: false }
 });
 
 module.exports = mongoose.models.Device || mongoose.model('Device', DeviceSchema);
