@@ -15,6 +15,10 @@ const patchAuthorizationSchema = new mongoose.Schema({
     token: { type: String, required: true, unique: true, index: true },
     username: { type: String, required: true, index: true },
     method: { type: String, default: '' },
+    // Merge (2026-12-16): the PWA methodId the hold was authorized for
+    // (deploy stored it in `method`, which poisoned the v148 method:''
+    // release/recipe guards — `method` is the recipe-issued marker).
+    methodId: { type: String, default: '' },
     // D1 (Myra-Merge, 2026-12-03): what the hold is FOR — 'patch' (video
     // patch, the original flow) or 'live_call' (server Live voice call,
     // 1 credit per call). Rows minted before this field existed have no
@@ -27,6 +31,17 @@ const patchAuthorizationSchema = new mongoose.Schema({
     // v147 F2: idempotent hold key (client UUID per patch attempt).
     requestId: { type: String, default: null },
     used: { type: Boolean, default: false, index: true },
+    // Credits CRITICAL/HIGH fix (2026-12-16): used=true is NOT proof of
+    // payment — a crash between the used flip and the deduct left an
+    // unpaid row that repeat-confirm reported as alreadyConfirmed (free
+    // patch). paidAt is set ONLY after the deduct lands; explicit null =
+    // new-code row not yet paid (recoverable), absent field = legacy row
+    // paid under the old code (idempotent, never re-charged).
+    // commitClaimAt timestamps the in-flight commit so a repeat confirm
+    // can tell "still deducting" (409) from "crashed unpaid" (recover).
+    // No defaults on purpose: defaults would erase the legacy distinction.
+    paidAt: { type: Date },
+    commitClaimAt: { type: Date },
     createdAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true, index: true }
 });

@@ -6,6 +6,7 @@ const SupportMessage = require('../models/SupportMessage');
 const Transaction = require('../models/Transaction');
 const { modifyCredits } = require('../services/ledgerService');
 const { effectivePremium, premiumLabel } = require('../services/premiumService');
+const { isProActive } = require('../services/planService');
 const { connectToDatabase, isDbConnected } = require('../config/db');
 // SCREENSHOT RETENTION (2026-12-04): payment screenshots auto-delete
 // permanently 2 days after submission (record stays, image purged).
@@ -44,8 +45,9 @@ async function getCredits(req, res) {
             creditsHeld: held,
             creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held),
             tier: user.tier,
-            // Effective premium (trial kabhi premium nahi — 2026-12-09).
-            isPro: effectivePremium(user),
+            // Merge: effective premium (trial kabhi premium nahi —
+            // 2026-12-09) AND not expired (v148 isProActive).
+            isPro: effectivePremium(user) && isProActive(user),
             plan: user.proPlan,
             planLabel: premiumLabel(user),
             planExpiry: user.planExpiry
@@ -286,79 +288,138 @@ async function transferCredits(req, res) {
 // A hold IS a live PatchAuthorization row (used:false, expiresAt > now).
 // No creditsHeld counter is stored on the User: available = credits -
 // count(live rows), computed on demand. That makes expiry release
-// automatic — the row's 10-min TTL deletes it at expiry (and even before
-// the TTL fires, the expiresAt guard excludes it from the count), so a
+// automatic — the row's TTL deletes it at expiry (and even before the
+// TTL fires, the expiresAt guard excludes it from the count), so a
 // hold can never be stranded by a crashed request or a missed sweep.
-// Race safety: only authorize mints rows. The count -> mint sequence is
-// serialized by optimistic concurrency on User.holdSeq: an atomic
-// findOneAndUpdate guarded on the observed seq bumps it; the loser
-// retries (bounded) and re-counts. Two concurrent authorizes for the
-// last credit cannot both succeed — the loser re-counts the winner's
-// row and gets 402. The commit step (confirm-patch, and requestRecipe
-// for the Android flow) deducts via the same atomic used:false->true
-// flip, so a hold converts to exactly one deduction.
+//
+// Credits CRITICAL/HIGH fix (2026-12-16) — authorize RACE: the old
+// holdSeq CAS serialized only the sequence BUMP. A bumped, recounted,
+// and before A minted, B read the new seq, bumped it too, recounted
+// (A's row not there yet) and both minted against the last credit
+// (1 credit, 2 holds; v147 recount-after-lock did not close this).
+// Count->mint now runs under a short-TTL per-user mutex on the User
+// doc (holdLockUntil/holdLockId, shared by patch + live authorize),
+// acquired by one atomic findOneAndUpdate. The loser waits and
+// re-counts after the winner's row exists. Merge note: holdSeq is
+// bumped ONLY by the deploy CAS inside the mutex, not on mutex
+// acquire — an acquire bump poisoned concurrent holdGuard spenders
+// (deduct/transfer) even when authorize then failed its gates and
+// minted nothing, so neither side won the last credit.
+// The commit step (confirm-patch, and requestRecipe for Android)
+// deducts via the atomic used:false->true flip + paidAt (below), so
+// a hold converts to exactly one deduction.
 const HOLD_TTL_MS = 10 * 60 * 1000;
 const HOLD_MAX_ATTEMPTS = 5;
+const HOLD_LOCK_TTL_MS = 10 * 1000;
+const HOLD_LOCK_ATTEMPTS = 40;
+const HOLD_LOCK_WAIT_MS = 25;
 
 async function countLiveHolds(username) {
     const PatchAuthorization = require('../models/PatchAuthorization');
     return PatchAuthorization.countDocuments({ username, used: false, expiresAt: { $gt: new Date() } });
 }
 
-// Authorize + HOLD (P-1b, D-12c) — reserves 1 credit, deducts NOTHING.
-// The client must never deduct on its own: only a 2xx {authorized:true}
-// response means a credit is held server-side. The deduct happens at
-// the commit step (confirm-patch, or requestRecipe for Android) — a
-// failed / abandoned / expired patch costs nothing: expiry deletes the
-// row (TTL) and the hold releases itself; release-patch frees it early.
-// 402 when the AVAILABLE balance (credits minus live holds) is < 1, so
-// one credit can never be held twice.
-async function authorizePatch(req, res) {
+function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Acquire the per-user authorize mutex. Returns { user, lockId } or
+// null when the user row does not exist or contention outlasts the
+// bounded wait (caller distinguishes via its pre-read).
+async function acquireHoldLock(username) {
+    const crypto = require('crypto');
+    for (let attempt = 0; attempt < HOLD_LOCK_ATTEMPTS; attempt++) {
+        const now = new Date();
+        const lockId = crypto.randomUUID();
+        const locked = await User.findOneAndUpdate(
+            {
+                username,
+                $or: [
+                    { holdLockUntil: { $exists: false } },
+                    { holdLockUntil: null },
+                    { holdLockUntil: { $lte: now } }
+                ]
+            },
+            {
+                $set: { holdLockUntil: new Date(now.getTime() + HOLD_LOCK_TTL_MS), holdLockId: lockId }
+            },
+            { new: true }
+        );
+        if (locked) return { user: locked, lockId };
+        await sleepMs(HOLD_LOCK_WAIT_MS);
+    }
+    return null;
+}
+
+async function releaseHoldLock(username, lockId) {
+    try {
+        await User.updateOne(
+            { username, holdLockId: lockId },
+            { $set: { holdLockUntil: null, holdLockId: '' } }
+        );
+    } catch (e) {
+        // Lock TTL (10s) is the backstop; never fail the request for this.
+        console.error('[authorize] hold-lock release failed (TTL will free it):', e.message);
+    }
+}
+
+// Attempt-scoped: token + commitClaimAt, so a refunded attempt's ledger
+// row can never prove payment for a later retry of the same token.
+function authTagFor(authToken, claimAt) {
+    const crypto = require('crypto');
+    const stamp = claimAt ? new Date(claimAt).getTime() : 0;
+    return crypto.createHash('sha256').update(`${authToken}:${stamp}`).digest('hex').slice(0, 16);
+}
+
+// Shared authorize for patch + live-call holds (purpose-scoped rows,
+// one shared mutex + hold count, so the last credit can only ever be
+// held once across both). Deducts NOTHING. Idempotent per requestId:
+// the check runs INSIDE the lock, so parallel retries with the same
+// requestId return the same hold instead of racing the unique index.
+async function authorizeHold(req, res, purpose) {
+    const isLive = purpose === 'live_call';
     await connectToDatabase();
     if (!isDbConnected()) {
         return res.status(503).json({ authorized: false, error: 'Database offline. Authorization requires authoritative database connection.' });
     }
-    // Username comes from the verified JWT (route uses authenticateUser) —
-    // never from the body — so an attacker cannot hold a victim's credits.
+    // Username comes from the verified JWT — never from the body.
     const target = req.user?.username;
     if (!target) return res.status(401).json({ authorized: false, error: 'Authentication required.' });
 
+    const PatchAuthorization = require('../models/PatchAuthorization');
+    const crypto = require('crypto');
+    const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
+        ? req.body.requestId : null;
+
     try {
-        const PatchAuthorization = require('../models/PatchAuthorization');
-        const crypto = require('crypto');
-        // v147 F2 idempotent: wahi requestId dobara aye to wahi hold
-        // wapas karo, doosra hold kabhi nahi.
-        const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
-            ? req.body.requestId : null;
-        if (requestId) {
-            const existing = await PatchAuthorization.findOne({
-                username: target, requestId, used: false, expiresAt: { $gt: new Date() }
-            });
-            if (existing) {
-                const u = await User.findOne({ username: target });
-                return res.json({
-                    success: true, authorized: true, authToken: existing.token,
-                    credits: u?.credits, creditsRemaining: u?.credits, isPro: u?.isPro,
-                    idempotent: true
-                });
-            }
+        const pre = await User.findOne({ username: target });
+        if (!pre) return res.status(404).json({ authorized: false, error: 'User not found.' });
+        if (pre.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
+
+        const lock = await acquireHoldLock(target);
+        if (!lock) {
+            return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
         }
-        // Optimistic-concurrency loop: read balance + live holds, then
-        // claim the sequence. A concurrent authorize that minted first
-        // bumped holdSeq, so our guarded bump misses and we retry with a
-        // fresh count (which now includes the winner's hold).
-        for (let attempt = 0; attempt < HOLD_MAX_ATTEMPTS; attempt++) {
-            const user = await User.findOne({ username: target });
-            if (!user) return res.status(404).json({ authorized: false, error: 'User not found.' });
+        try {
+            const user = lock.user;
             if (user.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
 
-            // 100 MB rule + admin method control (2026-12-08). Checked
-            // BEFORE any hold is minted, so a blocked patch costs
-            // nothing. Credit still deducts on both free and Pro
-            // patches at confirm time (unchanged rule).
-            {
+            // Merge (2026-12-16): premium = BOTH gates — effectivePremium
+            // (trial != premium, deploy) AND isProActive (expiry, v148).
+            const premium = effectivePremium(user) && isProActive(user);
+
+            // 100 MB rule + admin method control (2026-12-08, deploy).
+            // PATCH holds only: a live-call hold has no file/method, and
+            // fileSizeVerdict fails closed on a missing size — applying
+            // it to live would block free users' 1-credit calls. Checked
+            // BEFORE any hold is minted (and before the idempotent
+            // requestId return, so a retry cannot smuggle a bigger file
+            // or a premium/disabled method past the server lock), so a
+            // blocked patch costs nothing. Credit still deducts on both
+            // free and Pro patches at confirm time (unchanged rule).
+            if (!isLive) {
                 const { fileSizeVerdict, methodDisplayName } = require('../patch/pwaMethods');
-                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, effectivePremium(user));
+                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, premium);
                 if (verdict === 'needs-pro') {
                     return res.status(403).json({
                         authorized: false,
@@ -378,7 +439,7 @@ async function authorizePatch(req, res) {
                 // DevTools/custom code se methodId badal kar bhi Premium
                 // method authorize nahi kar sakta. Trial != Premium.
                 const { isPremiumMethod } = require('../patch/pwaMethods');
-                if (isPremiumMethod(methodId) && !effectivePremium(user)) {
+                if (isPremiumMethod(methodId) && !premium) {
                     return res.status(403).json({
                         authorized: false,
                         code: 'NEEDS_PRO',
@@ -399,187 +460,315 @@ async function authorizePatch(req, res) {
                 }
             }
 
-            const held = await countLiveHolds(target);
-            const available = (Number(user.credits) || 0) - held;
-            if (available < 1) {
-                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+            // Idempotent per requestId (v148, inside the mutex): parallel
+            // retries return the SAME hold; a requestId minted for the
+            // other purpose is a 409, never a cross-purpose token.
+            if (requestId) {
+                const existing = await PatchAuthorization.findOne({
+                    username: target, requestId, used: false, expiresAt: { $gt: new Date() }
+                });
+                if (existing) {
+                    const existingIsLive = existing.purpose === 'live_call';
+                    if (existingIsLive !== isLive) {
+                        return res.status(409).json({ success: false, authorized: false, error: 'requestId already used for another authorization.' });
+                    }
+                    return res.json({
+                        success: true, authorized: true,
+                        ...(isLive ? { purpose: 'live_call' } : {}),
+                        authToken: existing.token,
+                        credits: user.credits, creditsRemaining: user.credits, isPro: premium,
+                        idempotent: true
+                    });
+                }
             }
 
-            // SECURITY (2026-12-10): the CAS also guards credits >=
-            // held + 1 atomically — a deduct/transfer/API spend that
-            // landed after our balance read (those bump holdSeq too,
-            // see ledgerService holdGuard) can no longer leave us
-            // minting a hold on an already-spent credit.
+            // Merge: per-user mutex (v148, held across count->mint) AND
+            // holdSeq CAS + recount (deploy). The mutex serializes
+            // authorizes against each other; the CAS additionally guards
+            // credits >= held + 1 atomically against non-mutex spenders
+            // (deduct/transfer/API spend bump holdSeq via ledgerService
+            // holdGuard), so a spend that landed after our balance read
+            // cannot leave us minting a hold on an already-spent credit.
             // Legacy docs created before holdSeq existed have NO holdSeq
-            // field (the schema default only applies on creation), so a
-            // plain { holdSeq: 0 } filter never matches them and authorize
-            // 503s forever (device bug 2026-12-05). The $exists:false arm
-            // lets a missing field win the same CAS; $inc then creates it.
-            const locked = await User.findOneAndUpdate(
-                { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
-                { $inc: { holdSeq: 1 } },
-                { new: true }
-            );
-            if (!locked) continue; // lost the race — re-read and re-count
+            // field, so the $exists:false arm lets a missing field win
+            // the same CAS; $inc then creates it. CAS loss re-reads and
+            // re-counts (bounded); sustained contention fails closed.
+            let lockedUser = null;
+            let heldNow = 0;
+            let availableNow = 0;
+            for (let attempt = 0; attempt < HOLD_MAX_ATTEMPTS; attempt++) {
+                const fresh = attempt === 0 ? user : await User.findOne({ username: target });
+                if (!fresh) return res.status(404).json({ authorized: false, error: 'User not found.' });
+                if (fresh.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
 
-            // v147 F2: lock milne ke BAAD dobara count karo. Pehle wala
-            // count lock se pehle tha — winner ne abhi mint nahi kiya
-            // hota tha aur loser bhi available dekh kar doosra hold
-            // bana leta tha (1 credit, 2 holds). Ab serialized hai.
-            const heldNow = await countLiveHolds(target);
-            const availableNow = (Number(locked.credits) || 0) - heldNow;
-            if (availableNow < 1) {
-                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                const held = await countLiveHolds(target);
+                const available = (Number(fresh.credits) || 0) - held;
+                if (available < 1) {
+                    return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                }
+
+                const locked = await User.findOneAndUpdate(
+                    { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: fresh.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
+                    { $inc: { holdSeq: 1 } },
+                    { new: true }
+                );
+                if (!locked) continue; // lost the race — re-read and re-count
+
+                // v147 F2: CAS ke BAAD dobara count karo, phir mint.
+                heldNow = await countLiveHolds(target);
+                availableNow = (Number(locked.credits) || 0) - heldNow;
+                if (availableNow < 1) {
+                    return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                }
+                lockedUser = locked;
+                break;
+            }
+            if (!lockedUser) {
+                return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
             }
 
-            // We own the sequence: mint the 10-minute authorization row.
-            // No credit moves here — the hold IS this row. A mint failure
-            // costs the user nothing (the seq bump only serializes
-            // authorize attempts); report 500 and let the client retry.
+            // We own the sequence + mutex: mint the 10-minute
+            // authorization row. No credit moves here — the hold IS
+            // this row. A mint failure costs the user nothing.
             const authToken = crypto.randomBytes(24).toString('base64url');
             try {
                 await PatchAuthorization.create({
                     token: authToken,
                     username: target,
                     requestId,
-                    method: typeof req.body?.methodId === 'string' ? req.body.methodId : '',
+                    method: isLive ? 'live_call' : '',
+                    methodId: !isLive && typeof req.body?.methodId === 'string' ? req.body.methodId : '',
+                    purpose: isLive ? 'live_call' : 'patch',
                     used: false,
+                    paidAt: null,
+                    commitClaimAt: null,
                     expiresAt: new Date(Date.now() + HOLD_TTL_MS)
                 });
             } catch (authErr) {
-                console.error('[authorize-patch] auth record failed, no credit moved:', authErr.message);
+                // Unique (username, requestId) backstop: a same-requestId
+                // row landed outside the lock — return it, never 500.
+                if (authErr && authErr.code === 11000 && requestId) {
+                    const existing = await PatchAuthorization.findOne({
+                        username: target, requestId, used: false, expiresAt: { $gt: new Date() }
+                    });
+                    if (existing) {
+                        return res.json({
+                            success: true, authorized: true,
+                            ...(isLive ? { purpose: 'live_call' } : {}),
+                            authToken: existing.token,
+                            credits: user.credits, creditsRemaining: user.credits, isPro: premium,
+                            idempotent: true
+                        });
+                    }
+                }
+                console.error('[authorize] auth record failed, no credit moved:', authErr.message);
                 return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
             }
             return res.json({
                 success: true,
                 authorized: true,
+                ...(isLive ? { purpose: 'live_call' } : {}),
                 authToken,
-                credits: user.credits,
-                creditsRemaining: user.credits,
+                credits: lockedUser.credits,
+                creditsRemaining: lockedUser.credits,
                 creditsHeld: heldNow + 1,
                 creditsAvailable: availableNow - 1,
-                isPro: effectivePremium(user)
+                isPro: premium
             });
+        } finally {
+            await releaseHoldLock(target, lock.lockId);
         }
-        // Every attempt lost the sequence race (sustained contention) —
-        // fail closed without minting anything; the client retries.
-        return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
     } catch (e) {
         return serverError(res, e, 500, 'Something went wrong. Please try again.', { authorized: false });
     }
 }
 
-// P-1b (D-12c, HOLD MODEL — server confirm is now the COMMIT step):
-// confirm a patch authorization minted by authorize-patch. The atomic
-// used:false->true flip is the single-winner lock (shared with
-// requestRecipe, the Android commit point): the winner deducts exactly
-// 1 credit via modifyCredits; a repeat confirm returns 200
-// alreadyConfirmed and deducts nothing. If the deduct cannot happen
-// (e.g. the held credit was spent elsewhere via /api/deduct while the
-// hold was live), the flip is ROLLED BACK and the call fails 402 — the
-// token stays live and usable, and no credit is taken for an
-// unconfirmed patch. Idempotent by construction: a client retry after a
-// dropped response can never double-deduct. NOTE on 404 vs 410: rows
-// whose TTL already fired are DELETED by Mongo, so a long-expired token
-// presents as 404, not 410; 410 only fires while the row still exists
-// with a past expiresAt.
-async function confirmPatch(req, res) {
+// Authorize + HOLD (P-1b, D-12c) — reserves 1 credit, deducts NOTHING.
+// 402 when the AVAILABLE balance (credits minus live holds) is < 1.
+async function authorizePatch(req, res) {
+    return authorizeHold(req, res, 'patch');
+}
+
+// P-1b (D-12c, HOLD MODEL — server confirm is the COMMIT step) +
+// Credits CRITICAL/HIGH fix (2026-12-16): used=true is NOT proof of
+// payment. The flip stamps commitClaimAt + paidAt:null; paidAt is set
+// only AFTER the deduct lands. Repeat confirm states:
+//   used + paidAt set        -> alreadyConfirmed (paid, idempotent)
+//   used + paidAt ABSENT     -> legacy row paid under old code,
+//                               alreadyConfirmed (never re-charge)
+//   used + paidAt:null + fresh claim -> commit in flight: 409, retry
+//   used + paidAt:null + stale claim -> crashed unpaid: recovery
+//                               completes the deduct exactly once
+//                               (ledger authTag proves a deduct that
+//                               landed before the crash — no double)
+// If the deduct cannot happen (insufficient), the flip rolls back
+// and the token stays live for a retry after top-up.
+const COMMIT_CLAIM_STALE_MS = 30 * 1000;
+
+async function commitHold(username, authToken, purpose) {
+    const PatchAuthorization = require('../models/PatchAuthorization');
+    const isLive = purpose === 'live_call';
+    const purposeMatches = (row) => isLive
+        ? row.purpose === 'live_call'
+        : row.purpose !== 'live_call';
+    const description = isLive
+        ? 'Credit deducted for live_call (confirm-live-call commit)'
+        : 'Credit deducted for video_patch (confirm-patch commit)';
+
+    async function deductAndMarkPaid(claimAt) {
+        const { user: updatedUser } = await modifyCredits({
+            username,
+            amount: -1,
+            type: 'usage_deduct',
+            description,
+            authTag: authTagFor(authToken, claimAt),
+            adminUser: 'System'
+        });
+        try {
+            await PatchAuthorization.findOneAndUpdate(
+                { token: authToken, username, used: true },
+                { $set: { paidAt: new Date() } },
+                { new: true }
+            );
+        } catch (markErr) {
+            // Deduct landed; stale-claim recovery will find the ledger
+            // authTag row and mark paid without deducting again.
+            console.error('[confirm] paidAt mark failed (recovery via ledger authTag):', markErr.message);
+        }
+        return updatedUser;
+    }
+
+    async function rollbackFlip() {
+        try {
+            await PatchAuthorization.findOneAndUpdate(
+                { token: authToken, username, used: true },
+                { $set: { used: false, commitClaimAt: null } },
+                { new: true }
+            );
+        } catch (rollbackErr) {
+            console.error('[confirm] flip rollback failed:', rollbackErr.message);
+        }
+    }
+
+    const flipClaimAt = new Date();
+    const flipped = await PatchAuthorization.findOneAndUpdate(
+        { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
+        { $set: { used: true, paidAt: null, commitClaimAt: flipClaimAt } },
+        { new: true }
+    );
+    if (flipped) {
+        if (!purposeMatches(flipped)) {
+            await rollbackFlip();
+            return { outcome: 'notfound' };
+        }
+        try {
+            const updatedUser = await deductAndMarkPaid(flipClaimAt);
+            return { outcome: 'paid', user: updatedUser };
+        } catch (deductErr) {
+            if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
+                await rollbackFlip();
+                return { outcome: 'insufficient' };
+            }
+            // Unknown failure: leave the claim stamped; a repeat confirm
+            // after the stale window recovers (authTag-guarded).
+            throw deductErr;
+        }
+    }
+
+    const row = await PatchAuthorization.findOne({ token: authToken, username });
+    if (!row || !purposeMatches(row)) return { outcome: 'notfound' };
+    if (row.used) {
+        if (row.paidAt) return { outcome: 'already' };
+        if (row.paidAt === undefined) return { outcome: 'already' }; // legacy paid row
+        // paidAt === null: claimed but not (yet) paid.
+        const claimAt = row.commitClaimAt ? new Date(row.commitClaimAt).getTime() : 0;
+        if (claimAt > Date.now() - COMMIT_CLAIM_STALE_MS) return { outcome: 'inflight' };
+        const claimed = await PatchAuthorization.findOneAndUpdate(
+            {
+                token: authToken, username, used: true,
+                paidAt: { $type: 'null' },
+                commitClaimAt: { $lt: new Date(Date.now() - COMMIT_CLAIM_STALE_MS) }
+            },
+            { $set: { commitClaimAt: new Date() } },
+            { new: true }
+        );
+        if (!claimed) return { outcome: 'inflight' };
+        // Did the original deduct land before the crash? Ledger proof.
+        const priorTx = await Transaction.findOne({ username, authTag: authTagFor(authToken, row.commitClaimAt) });
+        if (priorTx) {
+            await PatchAuthorization.findOneAndUpdate(
+                { token: authToken, username, used: true },
+                { $set: { paidAt: new Date() } },
+                { new: true }
+            );
+            return { outcome: 'already' };
+        }
+        try {
+            const updatedUser = await deductAndMarkPaid(claimed.commitClaimAt);
+            return { outcome: 'paid', user: updatedUser };
+        } catch (deductErr) {
+            if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
+                await rollbackFlip();
+                return { outcome: 'insufficient' };
+            }
+            throw deductErr;
+        }
+    }
+    if (row.expiresAt && new Date(row.expiresAt) <= new Date()) return { outcome: 'expired' };
+    return { outcome: 'error' };
+}
+
+async function confirmHold(req, res, purpose) {
+    const isLive = purpose === 'live_call';
+    const label = isLive ? 'Live call authorization' : 'Patch authorization';
     await connectToDatabase();
     if (!isDbConnected()) {
         return res.status(503).json({ success: false, confirmed: false, error: 'Database offline. Confirmation requires authoritative database connection.' });
     }
-    // Username comes from the verified JWT (route uses authenticateUser) —
-    // never from the body — so one user cannot confirm another user's
-    // authorization.
     const username = req.user?.username;
     if (!username) return res.status(401).json({ success: false, confirmed: false, error: 'Authentication required.' });
-
     const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
     if (!authToken) return res.status(400).json({ success: false, confirmed: false, error: 'authToken is required.' });
 
     try {
-        const PatchAuthorization = require('../models/PatchAuthorization');
-        // Atomic flip: only a live (unused + unexpired) row flips, guarded
-        // on used:false + expiresAt > now in ONE update — two concurrent
-        // confirms cannot both win. The loser falls through to the read
-        // below and gets alreadyConfirmed.
-        const flipped = await PatchAuthorization.findOneAndUpdate(
-            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
-            { $set: { used: true } },
-            { new: true }
-        );
-        if (flipped) {
-            // D1 (2026-12-03): purpose guard — a live-call hold must
-            // never commit through the patch endpoint. Roll the flip
-            // back and answer 404 (same as an unknown token: the row's
-            // existence for another purpose is never revealed). Rows
-            // minted before the purpose field existed read as undefined
-            // and stay patch-confirmable, as before.
-            if (flipped.purpose === 'live_call') {
-                try {
-                    await PatchAuthorization.findOneAndUpdate(
-                        { token: authToken, username, used: true },
-                        { $set: { used: false } },
-                        { new: true }
-                    );
-                } catch (rollbackErr) {
-                    console.error('[confirm-patch] purpose-guard rollback failed:', rollbackErr.message);
-                }
-                return res.status(404).json({ success: false, confirmed: false, error: 'Patch authorization not found.' });
-            }
-            // Commit: deduct 1 against the live hold. modifyCredits is
-            // itself atomic (credits >= 1 filter) and writes the ledger
-            // row, so the deduction is exactly-once per flipped token.
-            try {
-                const { user: updatedUser } = await modifyCredits({
-                    username,
-                    amount: -1,
-                    type: 'usage_deduct',
-                    description: 'Credit deducted for video_patch (confirm-patch commit)',
-                    adminUser: 'System'
-                });
-                // v91 (BugHunter backend F7): stats as best-effort atomic
-                // $inc, never a whole-doc save after the money moved. The
-                // patch count lands at COMMIT time now, not authorize.
+        const result = await commitHold(username, authToken, purpose);
+        if (result.outcome === 'paid') {
+            if (!isLive) {
                 try {
                     await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
                 } catch (_) { /* stats are non-critical */ }
-                return res.json({ success: true, confirmed: true, credits: updatedUser.credits, creditsRemaining: updatedUser.credits, creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username)) });
-            } catch (deductErr) {
-                // Fail closed WITHOUT flipping used: roll the flip back so
-                // the token stays live and the client can retry after a
-                // top-up. The patch itself is not undone — only the
-                // charge is withheld until a confirm can actually pay.
-                try {
-                    await PatchAuthorization.findOneAndUpdate(
-                        { token: authToken, username, used: true },
-                        { $set: { used: false } },
-                        { new: true }
-                    );
-                } catch (rollbackErr) {
-                    console.error('[confirm-patch] deduct failed AND flip rollback failed:', rollbackErr.message);
-                }
-                if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
-                    return res.status(402).json({ success: false, confirmed: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
-                }
-                throw deductErr;
             }
+            const updatedUser = result.user;
+            return res.json({
+                success: true, confirmed: true,
+                ...(isLive ? { purpose: 'live_call' } : {}),
+                credits: updatedUser.credits, creditsRemaining: updatedUser.credits,
+                creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username))
+            });
         }
-        // Not flipped: distinguish the three states. A wrong-user token
-        // reads as 404 (row lookup is scoped to the JWT username), so the
-        // existence of another user's authorization is never revealed.
-        const row = await PatchAuthorization.findOne({ token: authToken, username });
-        if (!row) return res.status(404).json({ success: false, confirmed: false, error: 'Patch authorization not found.' });
-        if (row.used) return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
-        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
-            return res.status(410).json({ success: false, confirmed: false, error: 'Patch authorization expired.' });
+        if (result.outcome === 'already') {
+            return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
         }
-        // Unreachable in practice (the flip guard covers every live state)
-        // — fail closed rather than confirming silently.
-        return res.status(500).json({ success: false, confirmed: false, error: 'Could not confirm patch authorization. Please try again.' });
+        if (result.outcome === 'inflight') {
+            return res.status(409).json({ success: false, confirmed: false, error: 'Confirmation is already in progress. Please retry in a few seconds.' });
+        }
+        if (result.outcome === 'insufficient') {
+            return res.status(402).json({ success: false, confirmed: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+        }
+        if (result.outcome === 'notfound') {
+            return res.status(404).json({ success: false, confirmed: false, error: `${label} not found.` });
+        }
+        if (result.outcome === 'expired') {
+            return res.status(410).json({ success: false, confirmed: false, error: `${label} expired.` });
+        }
+        return res.status(500).json({ success: false, confirmed: false, error: `Could not confirm ${label.toLowerCase()}. Please try again.` });
     } catch (e) {
         return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, confirmed: false });
     }
+}
+
+async function confirmPatch(req, res) {
+    return confirmHold(req, res, 'patch');
 }
 
 // P-1b (D-12c, HOLD MODEL) — POST /api/release-patch: release the hold
@@ -615,10 +804,14 @@ async function releasePatch(req, res) {
             return res.status(404).json({ success: false, released: false, error: 'Patch authorization not found.' });
         }
         // Atomic delete: only a live (unused + unexpired) row is released.
-        // A concurrent confirm that flipped first wins instead — the
-        // delete then misses and the state read below reports 409.
+        // Credits CRITICAL fix (2026-12-16): method:'' is REQUIRED — once
+        // a recipe has been issued against this hold (confirm mode sets
+        // method), release must NOT free it: recipe -> patch -> release
+        // was a free patch with the credit instantly reusable. A refused
+        // release leaves the hold to confirm (paid) or expiry (failed
+        // patch still costs no credit, it just frees at expiry).
         const released = await PatchAuthorization.findOneAndDelete(
-            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } }
+            { token: authToken, username, used: false, method: '', expiresAt: { $gt: new Date() } }
         );
         if (released) {
             const user = await User.findOne({ username });
@@ -632,6 +825,7 @@ async function releasePatch(req, res) {
         const row = await PatchAuthorization.findOne({ token: authToken, username });
         if (!row) return res.status(404).json({ success: false, released: false, error: 'Patch authorization not found.' });
         if (row.used) return res.status(409).json({ success: false, released: false, error: 'Patch already confirmed — the credit was deducted and cannot be released.' });
+        if (row.method) return res.status(409).json({ success: false, released: false, error: 'Recipe already issued for this authorization — confirm the patch or let the hold expire.' });
         if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
             return res.status(410).json({ success: false, released: false, error: 'Patch authorization expired — the hold already released.' });
         }
@@ -661,176 +855,16 @@ async function releasePatch(req, res) {
 // =====================================================================
 
 // POST /api/live/authorize-call — HOLD 1 credit for one server Live
-// call. Deducts NOTHING. 402 when the AVAILABLE balance (credits minus
-// live holds of either purpose) is < 1.
+// call (shared mutex/count with patch authorize; requestId stored so
+// idempotent retries return the same hold). Deducts NOTHING.
 async function authorizeLiveCall(req, res) {
-    await connectToDatabase();
-    if (!isDbConnected()) {
-        return res.status(503).json({ authorized: false, error: 'Database offline. Authorization requires authoritative database connection.' });
-    }
-    const target = req.user?.username;
-    if (!target) return res.status(401).json({ authorized: false, error: 'Authentication required.' });
-
-    try {
-        const PatchAuthorization = require('../models/PatchAuthorization');
-        const crypto = require('crypto');
-        // v147 F2 idempotent: wahi requestId dobara aye to wahi hold
-        // wapas karo, doosra hold kabhi nahi.
-        const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
-            ? req.body.requestId : null;
-        if (requestId) {
-            const existing = await PatchAuthorization.findOne({
-                username: target, requestId, used: false, expiresAt: { $gt: new Date() }
-            });
-            if (existing) {
-                const u = await User.findOne({ username: target });
-                return res.json({
-                    success: true, authorized: true, authToken: existing.token,
-                    credits: u?.credits, creditsRemaining: u?.credits, isPro: u?.isPro,
-                    idempotent: true
-                });
-            }
-        }
-        // Same optimistic-concurrency loop as authorizePatch (shared
-        // User.holdSeq), so patch and live authorizes serialize against
-        // each other and the last credit can only be held once.
-        for (let attempt = 0; attempt < HOLD_MAX_ATTEMPTS; attempt++) {
-            const user = await User.findOne({ username: target });
-            if (!user) return res.status(404).json({ authorized: false, error: 'User not found.' });
-            if (user.status === 'banned') return res.status(403).json({ authorized: false, error: 'Account banned.' });
-
-            const held = await countLiveHolds(target);
-            const available = (Number(user.credits) || 0) - held;
-            if (available < 1) {
-                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
-            }
-
-            // Same legacy-doc guard as authorizePatch: missing holdSeq
-            // must match (see note there — device bug 2026-12-05).
-            const locked = await User.findOneAndUpdate(
-                { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: user.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
-                { $inc: { holdSeq: 1 } },
-                { new: true }
-            );
-            if (!locked) continue; // lost the race — re-read and re-count
-
-            // v147 F2: lock milne ke BAAD dobara count karo. Pehle wala
-            // count lock se pehle tha — winner ne abhi mint nahi kiya
-            // hota tha aur loser bhi available dekh kar doosra hold
-            // bana leta tha (1 credit, 2 holds). Ab serialized hai.
-            const heldNow = await countLiveHolds(target);
-            const availableNow = (Number(locked.credits) || 0) - heldNow;
-            if (availableNow < 1) {
-                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
-            }
-
-            const authToken = crypto.randomBytes(24).toString('base64url');
-            try {
-                await PatchAuthorization.create({
-                    token: authToken,
-                    username: target,
-                    method: 'live_call',
-                    purpose: 'live_call',
-                    used: false,
-                    expiresAt: new Date(Date.now() + HOLD_TTL_MS)
-                });
-            } catch (authErr) {
-                console.error('[authorize-live-call] auth record failed, no credit moved:', authErr.message);
-                return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
-            }
-            return res.json({
-                success: true,
-                authorized: true,
-                purpose: 'live_call',
-                authToken,
-                credits: user.credits,
-                creditsRemaining: user.credits,
-                creditsHeld: heldNow + 1,
-                creditsAvailable: availableNow - 1,
-                isPro: effectivePremium(user)
-            });
-        }
-        return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
-    } catch (e) {
-        return serverError(res, e, 500, 'Something went wrong. Please try again.', { authorized: false });
-    }
+    return authorizeHold(req, res, 'live_call');
 }
 
-// POST /api/live/confirm-call — COMMIT: the Live session connected
-// (setupComplete), so deduct exactly 1. Idempotent: the atomic
-// used:false->true flip is the single-winner lock; a repeat confirm
-// returns 200 alreadyConfirmed and deducts nothing. A patch-purpose
-// token presented here reads as 404 (purpose guard with flip rollback,
-// mirroring confirmPatch). If the deduct cannot happen the flip rolls
-// back and the call fails 402 — no credit is taken for an unconfirmed
-// call.
+// POST /api/live/confirm-call — COMMIT via the shared paidAt-aware
+// commitHold (used != paid; stale unpaid claims recover exactly once).
 async function confirmLiveCall(req, res) {
-    await connectToDatabase();
-    if (!isDbConnected()) {
-        return res.status(503).json({ success: false, confirmed: false, error: 'Database offline. Confirmation requires authoritative database connection.' });
-    }
-    const username = req.user?.username;
-    if (!username) return res.status(401).json({ success: false, confirmed: false, error: 'Authentication required.' });
-
-    const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
-    if (!authToken) return res.status(400).json({ success: false, confirmed: false, error: 'authToken is required.' });
-
-    try {
-        const PatchAuthorization = require('../models/PatchAuthorization');
-        const flipped = await PatchAuthorization.findOneAndUpdate(
-            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
-            { $set: { used: true } },
-            { new: true }
-        );
-        if (flipped) {
-            // Purpose guard: only a live-call hold commits here.
-            if (flipped.purpose !== 'live_call') {
-                try {
-                    await PatchAuthorization.findOneAndUpdate(
-                        { token: authToken, username, used: true },
-                        { $set: { used: false } },
-                        { new: true }
-                    );
-                } catch (rollbackErr) {
-                    console.error('[confirm-live-call] purpose-guard rollback failed:', rollbackErr.message);
-                }
-                return res.status(404).json({ success: false, confirmed: false, error: 'Live call authorization not found.' });
-            }
-            try {
-                const { user: updatedUser } = await modifyCredits({
-                    username,
-                    amount: -1,
-                    type: 'usage_deduct',
-                    description: 'Credit deducted for live_call (confirm-live-call commit)',
-                    adminUser: 'System'
-                });
-                return res.json({ success: true, confirmed: true, purpose: 'live_call', credits: updatedUser.credits, creditsRemaining: updatedUser.credits, creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username)) });
-            } catch (deductErr) {
-                try {
-                    await PatchAuthorization.findOneAndUpdate(
-                        { token: authToken, username, used: true },
-                        { $set: { used: false } },
-                        { new: true }
-                    );
-                } catch (rollbackErr) {
-                    console.error('[confirm-live-call] deduct failed AND flip rollback failed:', rollbackErr.message);
-                }
-                if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
-                    return res.status(402).json({ success: false, confirmed: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
-                }
-                throw deductErr;
-            }
-        }
-        const row = await PatchAuthorization.findOne({ token: authToken, username });
-        if (!row || row.purpose !== 'live_call') return res.status(404).json({ success: false, confirmed: false, error: 'Live call authorization not found.' });
-        if (row.used) return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
-        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
-            return res.status(410).json({ success: false, confirmed: false, error: 'Live call authorization expired.' });
-        }
-        return res.status(500).json({ success: false, confirmed: false, error: 'Could not confirm live call authorization. Please try again.' });
-    } catch (e) {
-        return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, confirmed: false });
-    }
+    return confirmHold(req, res, 'live_call');
 }
 
 // POST /api/live/release-call — free the hold for a call that never

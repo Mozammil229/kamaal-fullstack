@@ -106,7 +106,13 @@ async function requestRecipe(req, res) {
         // PRO-gated like Forge (v90 decision); Method 6 is PRO-gated the
         // same way (v92 decision, user-approved on defaults); Method 3
         // stays free.
-        if ((recipe.method === 'pro' || recipe.method === 'method4' || recipe.method === 'method5' || recipe.method === 'method6') && !require('../services/premiumService').effectivePremium(user)) {
+        // Merge (2026-12-16): BOTH gates — effectivePremium (trial is
+        // never premium, deploy rule) AND isProActive (expired Pro no
+        // longer unlocks, v148 fix; isPro alone was never flipped off
+        // at expiry).
+        const { isProActive } = require('../services/planService');
+        if ((recipe.method === 'pro' || recipe.method === 'method4' || recipe.method === 'method5' || recipe.method === 'method6')
+            && !(require('../services/premiumService').effectivePremium(user) && isProActive(user))) {
             return res.status(403).json({ success: false, error: 'Pro patching requires a Pro plan.' });
         }
 
@@ -124,18 +130,37 @@ async function requestRecipe(req, res) {
             await User.updateOne({ _id: user._id }, { $set: { deviceId: cleanDevice } });
         }
 
+        // Credits fix (2026-12-16): prepare ALL recipe crypto BEFORE any
+        // claim/deduct. Legacy mode used to deduct first and encrypt
+        // after — an encrypt/create failure then charged the user for a
+        // recipe that was never issued, with the token burned.
+        const recipeId = crypto.randomUUID();
+        const nonce = crypto.randomBytes(12);
+        const aesKey = crypto.randomBytes(32);
+        const expiresAt = new Date(Date.now() + RECIPE_TTL_MS);
+        const plaintext = Buffer.from(JSON.stringify(recipe), 'utf8');
+        const cipher = crypto.createCipheriv('aes-256-gcm', aesKey, nonce);
+        const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        const encRecipe = Buffer.concat([ct, tag]).toString('base64');
+        const encKey = crypto.publicEncrypt(
+            {
+                key: deviceKey,
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: 'sha256'
+            },
+            aesKey
+        ).toString('base64');
+        let authTag = ''; // attempt-scoped below (token + commitClaimAt)
+
         // Recovery Phase 3 STEP 1 (A' flag-gated commit, B-P0-1 fix):
         // commitMode === 'confirm' claims the recipe slot WITHOUT
         // deducting — the credit moves only at POST /api/confirm-patch
-        // after the patch succeeds on-device, and POST /api/release-patch
-        // frees the hold on failure/cancel. A failed/abandoned patch
-        // therefore costs NOTHING (credits iron rule). The claim is
-        // atomic on {used:false, method:''} so one authorization can
-        // mint at most one recipe; claiming also extends the hold to
-        // 30 minutes so a long on-device remux cannot expire the token
-        // before confirm (B-P1-1). Absent/other commitMode keeps the
-        // legacy behavior below byte-for-byte (flip + deduct + stats +
-        // rollback at issue) so old clients are unaffected.
+        // after the patch succeeds on-device. Release after this claim
+        // is refused server-side (409, creditController.releasePatch):
+        // recipe -> patch -> release was a free patch. A failed patch
+        // still costs no credit; its hold frees at expiry.
+        let legacyPaid = false;
         if (commitMode === 'confirm') {
             const claimed = await PatchAuthorization.findOneAndUpdate(
                 { token: authToken.trim(), username, used: false, method: '', expiresAt: { $gt: new Date() } },
@@ -153,15 +178,14 @@ async function requestRecipe(req, res) {
             // stays live (used:false) until confirm-patch commits it.
         } else {
             // P-1b (D-12c) — COMMIT the hold (legacy path): atomically
-            // consume the live authorization, then deduct 1. The flip is
-            // the single-winner lock shared with confirm-patch, so this
-            // token can commit exactly once across both endpoints. If the
-            // deduct cannot happen, roll the flip back (fail closed: no
-            // recipe, no charge, token stays usable) instead of issuing
-            // a recipe for free.
+            // consume the live authorization, then deduct 1. The flip
+            // stamps paidAt:null + commitClaimAt so confirm can tell
+            // paid from crashed-unpaid (used != paid).
+            const flipClaimAt = new Date();
+            authTag = crypto.createHash('sha256').update(`${authToken.trim()}:${flipClaimAt.getTime()}`).digest('hex').slice(0, 16);
             const authRecord = await PatchAuthorization.findOneAndUpdate(
                 { token: authToken.trim(), username, used: false, method: '', expiresAt: { $gt: new Date() } },
-                { $set: { used: true, method: recipe.method } },
+                { $set: { used: true, method: recipe.method, paidAt: null, commitClaimAt: flipClaimAt } },
                 { new: true }
             );
             if (!authRecord) {
@@ -173,13 +197,15 @@ async function requestRecipe(req, res) {
                     amount: -1,
                     type: 'usage_deduct',
                     description: 'Credit deducted for video_patch (request-recipe commit)',
+                    authTag,
                     adminUser: 'System'
                 });
+                legacyPaid = true;
             } catch (deductErr) {
                 try {
                     await PatchAuthorization.findOneAndUpdate(
                         { token: authToken.trim(), username, used: true },
-                        { $set: { used: false, method: '' } },
+                        { $set: { used: false, method: '', commitClaimAt: null } },
                         { new: true }
                     );
                 } catch (rollbackErr) {
@@ -190,42 +216,66 @@ async function requestRecipe(req, res) {
                 }
                 throw deductErr;
             }
-            // v91 (BugHunter backend F7): stats as best-effort atomic $inc,
-            // never a whole-doc save after the money moved. The patch count
-            // lands at COMMIT time now, not authorize.
+        }
+
+        try {
+            await PatchRecipe.create({
+                recipeId,
+                username,
+                kamalId: cleanDevice || user.deviceId || '',
+                method: recipe.method,
+                used: false,
+                expiresAt
+            });
+        } catch (createErr) {
+            // Recipe row failed AFTER claim/deduct: compensate so the
+            // user is never charged (legacy: refund) nor stuck with a
+            // burned token (both modes: roll the claim/flip back).
+            if (legacyPaid) {
+                try {
+                    await modifyCredits({
+                        username,
+                        amount: 1,
+                        type: 'usage_refund',
+                        description: 'Refund: recipe issue failed after legacy deduct',
+                        authTag,
+                        adminUser: 'System'
+                    });
+                } catch (refundErr) {
+                    console.error('[request-recipe] recipe create failed AND refund failed:', refundErr.message);
+                }
+            }
+            try {
+                await PatchAuthorization.findOneAndUpdate(
+                    { token: authToken.trim(), username },
+                    {
+                        $set: {
+                            used: false, method: '', commitClaimAt: null,
+                            expiresAt: new Date(Date.now() + 10 * 60 * 1000)
+                        }
+                    },
+                    { new: true }
+                );
+            } catch (rollbackErr) {
+                console.error('[request-recipe] recipe create failed AND claim rollback failed:', rollbackErr.message);
+            }
+            throw createErr;
+        }
+
+        if (legacyPaid) {
+            // Recipe issued + paid: stamp paidAt (confirm idempotency)
+            // and stats, both best-effort after the money moved.
+            try {
+                await PatchAuthorization.findOneAndUpdate(
+                    { token: authToken.trim(), username, used: true },
+                    { $set: { paidAt: new Date() } },
+                    { new: true }
+                );
+            } catch (_) { /* stale-claim recovery proves payment via ledger authTag */ }
             try {
                 await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
             } catch (_) { /* stats are non-critical */ }
         }
-
-        const recipeId = crypto.randomUUID();
-        const nonce = crypto.randomBytes(12);
-        const aesKey = crypto.randomBytes(32);
-        const expiresAt = new Date(Date.now() + RECIPE_TTL_MS);
-
-        const plaintext = Buffer.from(JSON.stringify(recipe), 'utf8');
-        const cipher = crypto.createCipheriv('aes-256-gcm', aesKey, nonce);
-        const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-        const tag = cipher.getAuthTag();
-        const encRecipe = Buffer.concat([ct, tag]).toString('base64');
-
-        const encKey = crypto.publicEncrypt(
-            {
-                key: deviceKey,
-                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                oaepHash: 'sha256'
-            },
-            aesKey
-        ).toString('base64');
-
-        await PatchRecipe.create({
-            recipeId,
-            username,
-            kamalId: cleanDevice || user.deviceId || '',
-            method: recipe.method,
-            used: false,
-            expiresAt
-        });
 
         return res.json({
             success: true,

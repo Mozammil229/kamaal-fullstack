@@ -49,6 +49,13 @@ const UserSchema = new mongoose.Schema({
     // both succeed. Bumped ONLY by authorize-patch, never by confirm /
     // release / recipe-consume (those only shrink the live-hold count).
     holdSeq: { type: Number, default: 0 },
+    // Credits CRITICAL/HIGH fix (2026-12-16): authorize mutex. The old
+    // holdSeq CAS only serialized the sequence bump, NOT count->mint, so
+    // two concurrent authorizes could both see the last credit available
+    // and both mint. holdLockUntil/holdLockId are a short-TTL per-user
+    // lock held across count+mint (shared by patch + live authorize).
+    holdLockUntil: { type: Date, default: null },
+    holdLockId: { type: String, default: '' },
     // PHASE E — lifetime credits earned (drives TAG/LEVEL badges via
     // socialTagService.computeSocialTag); `tag` is a persisted convenience
     // recomputed on every credit grant. fcmToken is stored only (E5).

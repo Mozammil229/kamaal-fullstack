@@ -4,8 +4,9 @@
 //   (a) authorize -> requestRecipe(commitMode:'confirm') -> balance UNCHANGED
 //   (b) -> confirm -> exactly -1
 //   (c) confirm twice -> still -1 total
-//   (d) authorize -> recipe(confirm) -> release -> balance unchanged,
-//       token dead (confirm -> 404)
+//   (d) authorize -> recipe(confirm) -> release REFUSED 409 (2026-12-16
+//       CRITICAL fix: recipe->patch->release was a free patch); hold
+//       stays live and confirm deducts exactly 1
 //   (e) second recipe on the same token (confirm mode) -> 400, no 2nd recipe
 //   (f) legacy requestRecipe (no flag) -> still deducts at issue
 //   (g) /api/deduct with a live hold exceeding available -> 402
@@ -243,20 +244,20 @@ test('P3-C: confirm twice -> still exactly -1 total', async () => {
     assert.equal((await balance('p3-c')).credits, 1, 'repeat confirm must not deduct again');
 });
 
-test('P3-D: authorize -> recipe(confirm) -> release -> balance unchanged, token dead (confirm -> 404)', async () => {
+test('P3-D: authorize -> recipe(confirm) -> release REFUSED 409, hold live, confirm deducts 1', async () => {
     ensureUser('p3-d', 2);
     const token = await authorize('p3-d');
     const rec = await requestRecipe('p3-d', token, 'confirm');
     assert.equal(rec.status, 200);
     const rel = await post('/api/release-patch', 'p3-d', { authToken: token });
-    assert.equal(rel.status, 200, `release must be 200, got ${rel.status}: ${rel.body}`);
-    assert.equal(rel.json.released, true);
+    assert.equal(rel.status, 409, `release after recipe must be 409, got ${rel.status}: ${rel.body}`);
+    assert.notEqual(rel.json.released, true);
     const b = await balance('p3-d');
-    assert.equal(b.credits, 2, 'release must move no money');
-    assert.equal(b.creditsHeld, 0, 'hold must be freed');
+    assert.equal(b.credits, 2, 'release refusal must move no money');
+    assert.equal(b.creditsHeld, 1, 'hold must stay live after refused release');
     const c = await post('/api/confirm-patch', 'p3-d', { authToken: token });
-    assert.equal(c.status, 404, `confirm on a released token must be 404, got ${c.status}: ${c.body}`);
-    assert.equal((await balance('p3-d')).credits, 2, 'dead-token confirm must move no money');
+    assert.equal(c.status, 200, `confirm must still work, got ${c.status}: ${c.body}`);
+    assert.equal((await balance('p3-d')).credits, 1, 'confirm deducts exactly 1');
 });
 
 test('P3-E: second recipe on the same token (confirm mode) -> 400, no second recipe', async () => {

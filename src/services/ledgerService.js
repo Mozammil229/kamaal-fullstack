@@ -5,7 +5,9 @@ const { computeSocialTag } = require('./socialTagService');
 /**
  * Concurrency-Safe Credit Modification with Persistent Ledger Logging
  */
-async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst, requireTransferable, holdGuard }) {
+// Union signature (merge 2026-12-16): deploy promo/transfer/holdGuard
+// options + v148 authTag (attempt-scoped ledger proof for confirm).
+async function modifyCredits({ username, amount, type, description, adminUser, plan, planExpiry, promo, promoFirst, requireTransferable, holdGuard, authTag }) {
     if (!username) throw new Error('Username required for credit modification.');
     const delta = Number(amount);
     if (isNaN(delta) || delta === 0) throw new Error('Valid non-zero amount required.');
@@ -131,6 +133,7 @@ async function modifyCredits({ username, amount, type, description, adminUser, p
             plan: plan || updatedUser.proPlan || '',
             planExpiry: planExpiry || updatedUser.planExpiry || '',
             description: description || `Credits changed by ${delta}`,
+            authTag: authTag || '',
             adminUser: adminUser || 'System'
         });
     } catch (e) {

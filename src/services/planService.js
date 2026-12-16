@@ -39,4 +39,39 @@ function isCreditsOnlyPackage(plan) {
     return CREDITS_ONLY_PACKAGES.includes(String(plan || '').trim().toUpperCase());
 }
 
-module.exports = { mapPlanToEnum, isValidProPlan, PRO_PLAN_ENUM, CREDITS_ONLY_PACKAGES, isCreditsOnlyPackage };
+// Credits CRITICAL/HIGH fix (2026-12-16): isPro alone is NOT entitlement —
+// an expired monthly/yearly plan must stop unlocking Pro even though
+// nobody flips isPro off at expiry. Lifetime never expires. Expiry
+// sources, in order: planExpiryDate (Date), then a parseable date in
+// the planExpiry string ('Lifetime'/''/unparseable = no date on record).
+//
+// MERGE reconciliation (2026-12-16, deploy + v148): the deploy-side
+// effectivePremium rules also hold here so the two gates can never
+// disagree — trial is NEVER premium (even with isPro=true), and a paid
+// monthly/yearly/lifetime plan label is entitlement even if the isPro
+// flag was left false; only plan 'none'/unknown falls back to the
+// explicit admin isPro grant.
+function isProActive(user, now = new Date()) {
+    if (!user) return false;
+    const plan = String(user.proPlan || '').trim().toLowerCase();
+    if (plan === 'trial') return false;
+    if (plan === 'lifetime') return true;
+    if (String(user.planExpiry || '').trim().toLowerCase() === 'lifetime') return true;
+    let expiry = null;
+    if (user.planExpiryDate) {
+        const d = new Date(user.planExpiryDate);
+        if (!isNaN(d.getTime())) expiry = d;
+    }
+    if (!expiry) {
+        const raw = String(user.planExpiry || '').trim();
+        if (raw) {
+            const d = new Date(raw);
+            if (!isNaN(d.getTime())) expiry = d;
+        }
+    }
+    if (expiry && expiry.getTime() <= now.getTime()) return false;
+    if (plan === 'monthly' || plan === 'yearly') return true;
+    return user.isPro === true;
+}
+
+module.exports = { mapPlanToEnum, isValidProPlan, isProActive, PRO_PLAN_ENUM, CREDITS_ONLY_PACKAGES, isCreditsOnlyPackage };
