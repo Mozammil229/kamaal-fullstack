@@ -326,6 +326,23 @@ async function authorizePatch(req, res) {
     try {
         const PatchAuthorization = require('../models/PatchAuthorization');
         const crypto = require('crypto');
+        // v147 F2 idempotent: wahi requestId dobara aye to wahi hold
+        // wapas karo, doosra hold kabhi nahi.
+        const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
+            ? req.body.requestId : null;
+        if (requestId) {
+            const existing = await PatchAuthorization.findOne({
+                username: target, requestId, used: false, expiresAt: { $gt: new Date() }
+            });
+            if (existing) {
+                const u = await User.findOne({ username: target });
+                return res.json({
+                    success: true, authorized: true, authToken: existing.token,
+                    credits: u?.credits, creditsRemaining: u?.credits, isPro: u?.isPro,
+                    idempotent: true
+                });
+            }
+        }
         // Optimistic-concurrency loop: read balance + live holds, then
         // claim the sequence. A concurrent authorize that minted first
         // bumped holdSeq, so our guarded bump misses and we retry with a
@@ -405,6 +422,16 @@ async function authorizePatch(req, res) {
             );
             if (!locked) continue; // lost the race — re-read and re-count
 
+            // v147 F2: lock milne ke BAAD dobara count karo. Pehle wala
+            // count lock se pehle tha — winner ne abhi mint nahi kiya
+            // hota tha aur loser bhi available dekh kar doosra hold
+            // bana leta tha (1 credit, 2 holds). Ab serialized hai.
+            const heldNow = await countLiveHolds(target);
+            const availableNow = (Number(locked.credits) || 0) - heldNow;
+            if (availableNow < 1) {
+                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+            }
+
             // We own the sequence: mint the 10-minute authorization row.
             // No credit moves here — the hold IS this row. A mint failure
             // costs the user nothing (the seq bump only serializes
@@ -414,6 +441,7 @@ async function authorizePatch(req, res) {
                 await PatchAuthorization.create({
                     token: authToken,
                     username: target,
+                    requestId,
                     method: typeof req.body?.methodId === 'string' ? req.body.methodId : '',
                     used: false,
                     expiresAt: new Date(Date.now() + HOLD_TTL_MS)
@@ -428,8 +456,8 @@ async function authorizePatch(req, res) {
                 authToken,
                 credits: user.credits,
                 creditsRemaining: user.credits,
-                creditsHeld: held + 1,
-                creditsAvailable: available - 1,
+                creditsHeld: heldNow + 1,
+                creditsAvailable: availableNow - 1,
                 isPro: effectivePremium(user)
             });
         }
@@ -646,6 +674,23 @@ async function authorizeLiveCall(req, res) {
     try {
         const PatchAuthorization = require('../models/PatchAuthorization');
         const crypto = require('crypto');
+        // v147 F2 idempotent: wahi requestId dobara aye to wahi hold
+        // wapas karo, doosra hold kabhi nahi.
+        const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
+            ? req.body.requestId : null;
+        if (requestId) {
+            const existing = await PatchAuthorization.findOne({
+                username: target, requestId, used: false, expiresAt: { $gt: new Date() }
+            });
+            if (existing) {
+                const u = await User.findOne({ username: target });
+                return res.json({
+                    success: true, authorized: true, authToken: existing.token,
+                    credits: u?.credits, creditsRemaining: u?.credits, isPro: u?.isPro,
+                    idempotent: true
+                });
+            }
+        }
         // Same optimistic-concurrency loop as authorizePatch (shared
         // User.holdSeq), so patch and live authorizes serialize against
         // each other and the last credit can only be held once.
@@ -669,6 +714,16 @@ async function authorizeLiveCall(req, res) {
             );
             if (!locked) continue; // lost the race — re-read and re-count
 
+            // v147 F2: lock milne ke BAAD dobara count karo. Pehle wala
+            // count lock se pehle tha — winner ne abhi mint nahi kiya
+            // hota tha aur loser bhi available dekh kar doosra hold
+            // bana leta tha (1 credit, 2 holds). Ab serialized hai.
+            const heldNow = await countLiveHolds(target);
+            const availableNow = (Number(locked.credits) || 0) - heldNow;
+            if (availableNow < 1) {
+                return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+            }
+
             const authToken = crypto.randomBytes(24).toString('base64url');
             try {
                 await PatchAuthorization.create({
@@ -690,8 +745,8 @@ async function authorizeLiveCall(req, res) {
                 authToken,
                 credits: user.credits,
                 creditsRemaining: user.credits,
-                creditsHeld: held + 1,
-                creditsAvailable: available - 1,
+                creditsHeld: heldNow + 1,
+                creditsAvailable: availableNow - 1,
                 isPro: effectivePremium(user)
             });
         }

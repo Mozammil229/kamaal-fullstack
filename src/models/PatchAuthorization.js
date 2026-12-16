@@ -24,11 +24,18 @@ const patchAuthorizationSchema = new mongoose.Schema({
     // release are purpose-scoped so a live-call token can never be
     // committed through the patch endpoints (or vice versa).
     purpose: { type: String, default: 'patch', index: true },
+    // v147 F2: idempotent hold key (client UUID per patch attempt).
+    requestId: { type: String, default: null },
     used: { type: Boolean, default: false, index: true },
     createdAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true, index: true }
 });
 
 patchAuthorizationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+// v147 F2: aik user + aik requestId = aik hi hold (retry safe).
+patchAuthorizationSchema.index(
+    { username: 1, requestId: 1 },
+    { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.models.PatchAuthorization || mongoose.model('PatchAuthorization', patchAuthorizationSchema);
