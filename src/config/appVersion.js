@@ -11,8 +11,8 @@
 // change so backend and app never drift again. Admin panel may override
 // latestAppVersion in DB (validated semver); getAppVersion prefers a
 // valid DB value, else this constant.
-const LATEST_VERSION_CODE = 149;
-const LATEST_VERSION_NAME = '1.0.148';
+const LATEST_VERSION_CODE = 150;
+const LATEST_VERSION_NAME = '1.0.149';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 function isValidVersionName(v) {
