@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-liquid-scheme="dark" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>KAMAAL — Patcher OS</title>
+    <meta
+      name="description"
+      content="Kamaal Patcher OS — On-device lossless MP4 & MOV video surgery, deep metadata & TikTok profile checker, credits & QR referral studio."
+    />
+    <meta name="theme-color" content="#0D0E12" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Kamaal" />
+
+    <link rel="icon" type="image/svg+xml" href="/dual/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/dual/icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/dual/icons/apple-touch-icon-180.png" />
+    <link rel="manifest" href="/dual/manifest.webmanifest" />
+    <script>
+      (function () {
+        var scheme = 'dark';
+        try {
+          var raw = localStorage.getItem('kamaal_v2_prefs');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && (parsed.theme === 'light' || parsed.theme === 'dark')) {
+              scheme = parsed.theme;
+            }
+          }
+        } catch (e) {}
+        document.documentElement.dataset.theme = scheme;
+        document.documentElement.dataset.liquidScheme = scheme;
+        document.documentElement.classList.toggle('dark', scheme === 'dark');
+      })();
+    </script>
+    <script type="module" crossorigin src="/dual/assets/main-v7-hOG9O.js"></script>
+    <link rel="modulepreload" crossorigin href="/dual/assets/react-vendor-CjtBaOAA.js">
+    <link rel="modulepreload" crossorigin href="/dual/assets/ui-sdk-B7KGh8Xs.js">
+    <link rel="modulepreload" crossorigin href="/dual/assets/liquid-glass-DIR3dtyV.js">
+    <link rel="stylesheet" crossorigin href="/dual/assets/main-4Wyg58I7.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

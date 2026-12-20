@@ -1,0 +1,70 @@
+{
+  "id": "/dual/",
+  "name": "KAMAAL — Patcher OS",
+  "short_name": "Kamaal",
+  "description": "Lossless on-device MP4 & MOV container patcher, metadata & profile checker, QR referral wallet, and hybrid Liquid Glass OS.",
+  "start_url": "/dual/",
+  "scope": "/dual/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0D0E12",
+  "theme_color": "#0D0E12",
+  "shortcuts": [
+    {
+      "name": "Video Patcher",
+      "short_name": "Patcher",
+      "url": "/dual/#patch",
+      "icons": [{ "src": "/dual/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Video & Profile Checker",
+      "short_name": "Checker",
+      "url": "/dual/#checker",
+      "icons": [{ "src": "/dual/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Wallet, Credits & QR",
+      "short_name": "Wallet",
+      "url": "/dual/#wallet",
+      "icons": [{ "src": "/dual/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Settings & Guide",
+      "short_name": "Settings",
+      "url": "/dual/#settings",
+      "icons": [{ "src": "/dual/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "icons": [
+    {
+      "src": "/dual/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/dual/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/dual/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/dual/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/dual/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
