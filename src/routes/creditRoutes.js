@@ -60,6 +60,9 @@ router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditCon
 // JWT like every credit route; static table read, generous bucket.
 const plansRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
 router.get('/plans', authenticateUser, plansRateLimit, creditController.getPlans);
+// Payment receive accounts: server env only, login required.
+router.get('/payment/accounts', authenticateUser, plansRateLimit, creditController.getPaymentAccounts);
+router.get('/support/contact', plansRateLimit, creditController.getSupportContact);
 
 
 // DECEMBER SPECIAL (2026-12-10): campaign popup status (guest bhi) +

@@ -1095,6 +1095,25 @@ function validateScreenshotData(value) {
 function getPlans(req, res) {
     return res.json({ success: true, packages: PUBLIC_PACKAGES, paymentMethods: PAYMENT_METHODS });
 }
+
+// GET /api/payment/accounts — authenticated only. Receive-account details
+// live ONLY in server env (never in frontend code/bundle). Missing env =
+// empty list, never a hardcoded fallback.
+function getPaymentAccounts(req, res) {
+    const accounts = [];
+    const ep = (process.env.PAYMENT_EASYPAISA_NUMBER || '').trim();
+    const np = (process.env.PAYMENT_NAYAPAY_NUMBER || '').trim();
+    if (ep) accounts.push({ method: 'easypaisa', label: 'Easypaisa', name: (process.env.PAYMENT_EASYPAISA_NAME || '').trim(), number: ep });
+    if (np) accounts.push({ method: 'nayapay', label: 'NayaPay', name: (process.env.PAYMENT_NAYAPAY_NAME || '').trim(), number: np });
+    const wa = (process.env.WHATSAPP_SUPPORT_NUMBER || '').trim().replace(/\D/g, '');
+    return res.json({ success: true, accounts, whatsappUrl: wa ? `https://wa.me/${wa}` : '' });
+}
+
+// GET /api/support/contact — public support link only (no payment data).
+function getSupportContact(req, res) {
+    const wa = (process.env.WHATSAPP_SUPPORT_NUMBER || '').trim().replace(/\D/g, '');
+    return res.json({ success: true, whatsappUrl: wa ? `https://wa.me/${wa}` : '' });
+}
 async function submitPaymentProof(req, res) {
     const { method, transactionId, amount, requestedPlan, screenshotUrl, screenshotData } = req.body;
     // SECURITY FIX: username from verified JWT only.
@@ -1223,6 +1242,8 @@ module.exports = {
     // OWNER PACKAGES (2026-12-04): plan table + /api/plans handler,
     // exported for tests.
     getPlans,
+    getPaymentAccounts,
+    getSupportContact,
     PLAN_PACKAGES,
     PLAN_CREDITS,
     PAYMENT_METHODS,
