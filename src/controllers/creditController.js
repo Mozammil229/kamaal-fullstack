@@ -1034,9 +1034,18 @@ async function redeemKey(req, res) {
 // FG-9 (R-FG9-05): JazzCash/EasyPaisa TIDs are digits-only, exactly 11 or
 // 12 — the same rule the client sheet gates on. Shared with the client
 // gate so both sides enforce the UI's own promise.
+// DUPLICATE-TID (2026-12-22, hack idea #2): normalise before validating
+// AND before the duplicate lookup/storage, so "12345 678-901" is the
+// same TID as "12345678901" — a formatting trick can neither slip a
+// second proof past the duplicate check nor store a variant spelling.
+// Stored TIDs were always digits-only (this validation), so the
+// normalised form matches every existing record.
+function normalizeTransactionId(transactionId) {
+    return String(transactionId || '').replace(/[\s-]/g, '').toUpperCase();
+}
+
 function isValidTransactionId(transactionId) {
-    const tid = String(transactionId || '').trim();
-    return /^\d{11,12}$/.test(tid);
+    return /^\d{11,12}$/.test(normalizeTransactionId(transactionId));
 }
 
 // Submit Payment Proof
@@ -1175,34 +1184,67 @@ async function submitPaymentProof(req, res) {
 
     try {
         // BH-5 FIX: reject replayed transaction IDs (same TxID submitted twice).
-        const txid = String(transactionId).trim();
+        // DUPLICATE-TID (2026-12-22): lookup on the NORMALISED TID, any
+        // account — one payment earns credits once. Pending/approved
+        // duplicate = 409. A REJECTED proof may be resubmitted (legit
+        // payer fixing a bad screenshot): the same record is claimed
+        // back to pending atomically, so the unique index remains the
+        // race backstop and no second document can ever exist.
+        const txid = normalizeTransactionId(transactionId);
+        const proofFields = {
+            username: target.trim(),
+            method: cleanMethod,
+            transactionId: txid,
+            amount: Number(amount) || 500,
+            requestedPlan: plan,
+            requestedCredits: PLAN_CREDITS[plan] || PLAN_CREDITS.PRO,
+            screenshotUrl: cleanScreenshot,
+            screenshotData: screenshot.value,
+            status: 'pending'
+        };
         const dup = await PaymentProof.findOne({ transactionId: txid });
-        if (dup) {
+        if (dup && dup.status !== 'rejected') {
             return res.status(409).json({
                 success: false,
-                error: 'This transaction ID was already submitted.',
+                error: 'This transaction ID was already submitted. One payment can be used only once.',
                 status: dup.status
             });
         }
         let proof;
         try {
-            proof = await PaymentProof.create({
-                username: target.trim(),
-                method: cleanMethod,
-                transactionId: txid,
-                amount: Number(amount) || 500,
-                requestedPlan: plan,
-                requestedCredits: PLAN_CREDITS[plan] || PLAN_CREDITS.PRO,
-                screenshotUrl: cleanScreenshot,
-                screenshotData: screenshot.value,
-                status: 'pending'
-            });
+            if (dup) {
+                // Resubmission after rejection: atomic claim on the
+                // rejected record. Losing the race (another resubmit
+                // already flipped it to pending) is a 409, not a grant.
+                proof = await PaymentProof.findOneAndUpdate(
+                    { _id: dup._id, status: 'rejected' },
+                    {
+                        $set: {
+                            ...proofFields,
+                            screenshotDeletedAt: null,
+                            screenshotDeleteReason: '',
+                            adminNote: 'Resubmitted after rejection — please re-check.',
+                            createdAt: new Date()
+                        }
+                    },
+                    { new: true }
+                );
+                if (!proof) {
+                    return res.status(409).json({
+                        success: false,
+                        error: 'This transaction ID was already submitted. One payment can be used only once.',
+                        status: 'pending'
+                    });
+                }
+            } else {
+                proof = await PaymentProof.create(proofFields);
+            }
         } catch (createErr) {
             // v91 (BugHunter DB P1-8): the pre-check + create race — a
             // concurrent duplicate hits the unique index as E11000. That is
             // a 409 (already submitted), never a 500.
             if (createErr && createErr.code === 11000) {
-                return res.status(409).json({ success: false, error: 'This transaction ID was already submitted.' });
+                return res.status(409).json({ success: false, error: 'This transaction ID was already submitted. One payment can be used only once.' });
             }
             throw createErr;
         }
@@ -1239,6 +1281,8 @@ module.exports = {
     submitPaymentProof,
     // FG-9 (R-FG9-05): exported for tests — the pure TID rule.
     isValidTransactionId,
+    // DUPLICATE-TID (2026-12-22): exported for tests — TID normaliser.
+    normalizeTransactionId,
     // OWNER PACKAGES (2026-12-04): plan table + /api/plans handler,
     // exported for tests.
     getPlans,

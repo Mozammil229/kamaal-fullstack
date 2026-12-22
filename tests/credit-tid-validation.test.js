@@ -58,12 +58,17 @@ describe('isValidTransactionId (pure rule)', () => {
         assert.equal(isValidTransactionId(undefined), false);
     });
 
-    it('rejects non-digits (letters, symbols, inner space)', () => {
+    it('rejects non-digits (letters, symbols)', () => {
         assert.equal(isValidTransactionId('1234567890a'), false);
         assert.equal(isValidTransactionId('12345678901a'), false);
-        assert.equal(isValidTransactionId('12345 678901'), false);
-        assert.equal(isValidTransactionId('12345678901-'), false);
         assert.equal(isValidTransactionId('TID123456789'), false);
+    });
+
+    it('accepts spaces/hyphens as formatting (normalised before the duplicate check)', () => {
+        // DUPLICATE-TID (2026-12-22): "12345 678901" IS "12345678901" —
+        // accepted here, then blocked as a duplicate if already used.
+        assert.equal(isValidTransactionId('12345 678901'), true);
+        assert.equal(isValidTransactionId('12345-678901'), true);
     });
 
     it('trims surrounding whitespace before checking', () => {
