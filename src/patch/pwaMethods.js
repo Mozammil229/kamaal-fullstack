@@ -18,14 +18,16 @@ const FREE_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
 // chalti hai (frontend skeleton jugar, RAM bounded) — cap 2 GB.
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
+// 2026-12-24 user order: Haze-style audio method (Method 5) sab ton
+// TOP + DEFAULT + FREE hai; baaki saare methods (iOS sameet) PREMIUM.
 const PWA_METHODS = Object.freeze([
-    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios', premium: true }),
-    Object.freeze({ id: 'patchWtmUnknownDuration', name: 'Kammal Method 1', group: 'standard' }),
-    Object.freeze({ id: 'patchEditingEnhancerFps', name: 'Kammal Method 2', group: 'standard' }),
-    Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3', group: 'standard' }),
+    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5', group: 'standard' }),
+    Object.freeze({ id: 'patchWtmUnknownDuration', name: 'Kammal Method 1', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchEditingEnhancerFps', name: 'Kammal Method 2', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3', group: 'standard', premium: true }),
     Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard', premium: true })
+    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios', premium: true })
 ]);
 
 const KNOWN_IDS = new Set(PWA_METHODS.map((m) => m.id));

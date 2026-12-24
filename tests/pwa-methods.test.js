@@ -50,8 +50,8 @@ test('canonicalMethodId trims and maps every alias to its internal id', () => {
     assert.equal(canonicalMethodId(''), null);
     assert.equal(canonicalMethodId(undefined), null);
     // Premium/known/display all resolve through the canonical id.
-    assert.equal(isPremiumMethod(' kammal-method-5 '), true);
-    assert.equal(isPremiumMethod('method1'), false);
+    assert.equal(isPremiumMethod(' kammal-method-5 '), false); // top/default free (2026-12-24)
+    assert.equal(isPremiumMethod('method1'), true);
     assert.equal(isKnownMethod(' method3 '), true);
     assert.equal(isKnownMethod('nope'), false);
     assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5');

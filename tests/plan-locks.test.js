@@ -11,12 +11,15 @@ const { mapPlanToEnum } = require('../src/services/planService');
 const MB = 1024 * 1024;
 
 test('premium methods locked: internal + frontend alias ids', () => {
-    for (const id of ['patchEnhanced','patchKrypton','patchLodTikV7','patchZeroMethod',
-        'kammal-method-4','kammal-method-5','kammal-method-6','kammal-ios-method-1','pro']) {
+    for (const id of ['patchEnhanced','patchLodTikV7','patchZeroMethod','patchWtmUnknownDuration',
+        'patchEditingEnhancerFps','patchCompressbaseRepaired',
+        'kammal-method-1','kammal-method-2','kammal-method-3',
+        'kammal-method-4','kammal-method-6','kammal-ios-method-1','pro']) {
         assert.equal(isPremiumMethod(id), true, id);
     }
-    for (const id of ['smart-auto','kammal-method-1','kammal-method-2','kammal-method-3',
-        'patchWtmUnknownDuration','',undefined,null]) {
+    // 2026-12-24: sirf top/default Haze-style Method 5 free hai.
+    for (const id of ['smart-auto','kammal-method-5','patchKrypton','method5',
+        '',undefined,null]) {
         assert.equal(isPremiumMethod(id), false, String(id));
     }
 });
