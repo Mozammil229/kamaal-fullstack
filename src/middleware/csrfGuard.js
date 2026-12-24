@@ -39,6 +39,14 @@ const EXEMPT_PATHS = new Set([
     'POST /admin/login',
     'POST /auth/login',
     'POST /login',
+    // 2026-12-24: register is session-establishing like login. A stale
+    // access cookie (e.g. left from the Vercel origin, sent cross-site to
+    // the backend from kammal.groups.id) made the guard 403 every register
+    // attempt with CSRF_INVALID ("Security token expired") even though no
+    // authenticated action is performed — a new account is created.
+    'POST /auth/register',
+    'POST /register',
+    'POST /web/register',
     'POST /auth/google',
     // GOLDEN-100 G2 (2026-12-05): pre-login password reset — no session
     // exists yet (the OTP itself is the credential), same class as login.
