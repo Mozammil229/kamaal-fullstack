@@ -418,8 +418,35 @@ async function authorizeHold(req, res, purpose) {
             // blocked patch costs nothing. Credit still deducts on both
             // free and Pro patches at confirm time (unchanged rule).
             if (!isLive) {
-                const { fileSizeVerdict, methodDisplayName } = require('../patch/pwaMethods');
-                const verdict = fileSizeVerdict(req.body?.fileSizeBytes, premium);
+                const { fileSizeVerdict, methodDisplayName, isKnownMethod } = require('../patch/pwaMethods');
+                const rawMethodId = typeof req.body?.methodId === 'string' ? req.body.methodId.trim() : '';
+                // Unknown methodId = 400 (2026-12-24): a made-up id must
+                // not sail through as an unnamed free method. A MISSING
+                // methodId stays allowed — the Android app authorizes
+                // with {requestId} only (on-device patch, no PWA method).
+                if (rawMethodId && !isKnownMethod(rawMethodId)) {
+                    return res.status(400).json({
+                        authorized: false,
+                        code: 'UNKNOWN_METHOD',
+                        error: 'Unknown patch method. Please select a valid Kammal Method.'
+                    });
+                }
+                // A client that names a method (the PWA always does)
+                // must also declare a positive fileSizeBytes — omitting
+                // it must not bypass the 100 MB free limit.
+                if (rawMethodId) {
+                    const declaredSize = Number(req.body?.fileSizeBytes);
+                    if (!Number.isFinite(declaredSize) || declaredSize <= 0) {
+                        return res.status(400).json({
+                            authorized: false,
+                            code: 'FILE_SIZE_REQUIRED',
+                            error: 'File size is required to authorize a patch.'
+                        });
+                    }
+                }
+                const verdict = rawMethodId
+                    ? fileSizeVerdict(req.body?.fileSizeBytes, premium)
+                    : 'ok';
                 if (verdict === 'needs-pro') {
                     return res.status(403).json({
                         authorized: false,
@@ -1054,9 +1081,15 @@ function isValidTransactionId(transactionId) {
 // credits by sending amount=1000.
 // OWNER PACKAGES (2026-12-04): 10 credits = Rs 200, 100 credits = Rs 1000,
 // Unlimited lifetime = Rs 4000. Priced packages enforce amount === price
-// server-side. Legacy PRO/VIP keys (Android/admin vocabulary) stay
-// credits-only and unpriced so existing flows keep working. LIFETIME is
-// the unlimited tier: 9,999,999 credits + proPlan 'lifetime' on approval.
+// server-side. LIFETIME is the unlimited tier: 9,999,999 credits +
+// proPlan 'lifetime' on approval.
+// PRICE-BYPASS CLOSE (2026-12-24): legacy PRO/VIP keys stay in the table
+// ONLY so admin-approve can still derive grants for proofs submitted
+// before this change — submit-proof no longer accepts them (unpriced =
+// any amount claimed 500/5000 credits + Premium). MONTHLY/YEARLY enum
+// vocabulary is likewise rejected: no locked price exists for it, and
+// no real client sends it (PWA sends the 3 priced ids; the Android buy
+// sheet's ids were already unknown-package 400s).
 const PLAN_PACKAGES = {
     CREDITS_10: { credits: 10, price: 200 },
     CREDITS_100: { credits: 100, price: 1000 },
@@ -1143,22 +1176,18 @@ async function submitPaymentProof(req, res) {
     if (!PAYMENT_METHODS.includes(cleanMethod)) {
         return res.status(400).json({ success: false, error: 'Payment method must be jazzcash, easypaisa, nayapay or bank.' });
     }
-    // OWNER PACKAGES (2026-12-04): a priced package only accepts its exact
-    // server price — the amount the user claims to have sent must match the
-    // package they picked. Legacy unpriced keys keep the old free-amount
-    // behaviour (admin verifies manually at approval).
-    const plan = String(requestedPlan || 'PRO').toUpperCase();
+    // OWNER PACKAGES (2026-12-04) + PRICE-BYPASS CLOSE (2026-12-24):
+    // only the 3 priced packages are accepted, each at its exact server
+    // price. Unpriced legacy PRO/VIP, MONTHLY/YEARLY enum vocabulary,
+    // unknown ids and a missing requestedPlan are all 400 before DB
+    // work — an unpriced plan let any claimed amount mint credits +
+    // Premium at admin approval.
+    const plan = String(requestedPlan || '').trim().toUpperCase();
     const pkg = PLAN_PACKAGES[plan];
-    // FAIL CLOSED (2026-12-12 watch): an unknown requestedPlan used to
-    // sail through (no price check, requestedCredits fell back to PRO's
-    // 500) and admin-approve then mapped it to 'monthly' Premium via
-    // mapPlanToEnum's unknown-vocabulary default. Only the sold
-    // packages + valid proPlan enum values are accepted; anything else
-    // is 400 before any DB work. Real client sends 'PRO' only.
-    if (!pkg && !require('../services/planService').isValidProPlan(plan)) {
+    if (!pkg || pkg.price == null) {
         return res.status(400).json({ success: false, error: 'Unknown package. Please choose a valid package.' });
     }
-    if (pkg && pkg.price != null && Number(amount) !== pkg.price) {
+    if (Number(amount) !== pkg.price) {
         return res.status(400).json({
             success: false,
             error: `Amount must be Rs ${pkg.price} for the ${plan} package.`
@@ -1195,14 +1224,26 @@ async function submitPaymentProof(req, res) {
             username: target.trim(),
             method: cleanMethod,
             transactionId: txid,
-            amount: Number(amount) || 500,
+            amount: Number(amount),
             requestedPlan: plan,
-            requestedCredits: PLAN_CREDITS[plan] || PLAN_CREDITS.PRO,
+            requestedCredits: PLAN_CREDITS[plan],
             screenshotUrl: cleanScreenshot,
             screenshotData: screenshot.value,
             status: 'pending'
         };
         const dup = await PaymentProof.findOne({ transactionId: txid });
+        // OWNER-CHANGE CLOSE (2026-12-24): a rejected proof may be
+        // resubmitted ONLY by its original owner. Another account
+        // presenting the same TID gets the duplicate 409 — the record
+        // (and its history) can never change hands.
+        if (dup && dup.status === 'rejected'
+            && String(dup.username || '').trim().toLowerCase() !== target.trim().toLowerCase()) {
+            return res.status(409).json({
+                success: false,
+                error: 'This transaction ID was already submitted. One payment can be used only once.',
+                status: dup.status
+            });
+        }
         if (dup && dup.status !== 'rejected') {
             return res.status(409).json({
                 success: false,
@@ -1217,7 +1258,7 @@ async function submitPaymentProof(req, res) {
                 // rejected record. Losing the race (another resubmit
                 // already flipped it to pending) is a 409, not a grant.
                 proof = await PaymentProof.findOneAndUpdate(
-                    { _id: dup._id, status: 'rejected' },
+                    { _id: dup._id, status: 'rejected', username: dup.username },
                     {
                         $set: {
                             ...proofFields,

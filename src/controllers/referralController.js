@@ -27,13 +27,13 @@ const Transaction = require('../models/Transaction');
 const REFERRAL_REWARD_CREDITS = 5;
 
 // R1 (2026-12-05) — referral economy (admin-editable in AppConfig):
-// new user via referral gets referralNewUserBonus (default 2); the referrer
-// gets floor(referralReferrerReward * referralMultiplier) (default 4 x1).
+// new user via referral gets referralNewUserBonus (default 5); the referrer
+// gets floor(referralReferrerReward * referralMultiplier) (default 5 x1).
 // Both grants land in the PROMOTIONAL (non-transferable) balance.
 // referralMaxPerDayPerReferrer caps rewarded referrals per referrer per
 // UTC day (fraud threshold, default 20). Rewards fire ONLY on verified
 // activation (a registered account applying a code) — never on link clicks.
-const REFERRAL_DEFAULTS = { newUserBonus: 2, referrerReward: 4, multiplier: 1, maxPerDay: 20 };
+const REFERRAL_DEFAULTS = { newUserBonus: 5, referrerReward: 5, multiplier: 1, maxPerDay: 20 };
 
 async function getReferralConfig() {
     const out = { ...REFERRAL_DEFAULTS };

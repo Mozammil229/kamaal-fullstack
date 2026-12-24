@@ -62,8 +62,8 @@ const AppConfigSchema = new mongoose.Schema({
     // R1 (2026-12-05) — referral economy, admin-editable. Rewards land in the
     // PROMOTIONAL (non-transferable) balance. Effective referrer reward =
     // floor(referralReferrerReward * referralMultiplier).
-    referralNewUserBonus: { type: Number, default: 2 },
-    referralReferrerReward: { type: Number, default: 4 },
+    referralNewUserBonus: { type: Number, default: 5 },
+    referralReferrerReward: { type: Number, default: 5 },
     referralMultiplier: { type: Number, default: 1 },
     // Fraud threshold: max rewarded referrals per referrer per UTC day.
     referralMaxPerDayPerReferrer: { type: Number, default: 20 },

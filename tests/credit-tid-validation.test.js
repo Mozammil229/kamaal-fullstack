@@ -29,7 +29,7 @@ function mockRes() {
 function mockReq({ transactionId, username = 'testuser' } = {}) {
     return {
         user: username ? { username } : undefined,
-        body: { method: 'jazzcash', transactionId, amount: 500, requestedPlan: 'PRO', screenshotUrl: '' }
+        body: { method: 'jazzcash', transactionId, amount: 200, requestedPlan: 'CREDITS_10', screenshotUrl: '' }
     };
 }
 

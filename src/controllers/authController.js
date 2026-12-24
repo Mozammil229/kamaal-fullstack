@@ -188,6 +188,18 @@ function normalizeLoginIdentifier(raw) {
 }
 
 // Register Controller
+// Reserved usernames (2026-12-24): impersonation guard — new registers
+// (and Google-created accounts) can never claim these names. Existing
+// accounts (e.g. the legacy 'admin' user) are untouched: this only
+// gates account CREATION, never login.
+const RESERVED_USERNAMES = new Set([
+    'admin', 'administrator', 'kamaal', 'kammal',
+    'support', 'system', 'moderator', 'root'
+]);
+function isReservedUsername(username) {
+    return RESERVED_USERNAMES.has(String(username || '').trim().toLowerCase());
+}
+
 async function register(req, res) {
     await connectToDatabase();
     // v91 (BugHunter backend F4): getActiveConfig() used to run outside any
@@ -232,6 +244,9 @@ async function register(req, res) {
     const cleanUsername = String(username).trim().toLowerCase();
     if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
         return res.status(400).json({ success: false, error: 'Username must be 3-24 characters: lowercase letters, numbers, underscore.' });
+    }
+    if (isReservedUsername(cleanUsername)) {
+        return res.status(400).json({ success: false, error: 'This username is reserved. Please choose another username.' });
     }
 
     // Name: 2-60 chars when provided; defaults to the username (old clients).
@@ -620,6 +635,7 @@ async function googleLogin(req, res) {
             for (let attempt = 0; attempt < 50 && !created; attempt++) {
                 const candidate = attempt === 0 ? base : `${base}_${attempt + 1}`.slice(0, 24);
                 if (!/^[a-z0-9_]{3,24}$/.test(candidate)) continue;
+                if (isReservedUsername(candidate)) continue;
                 // Explicit existence check first — never rely solely on the
                 // unique index throwing (index-build lag on a fresh DB
                 // would otherwise allow a duplicate username).
@@ -750,6 +766,8 @@ module.exports = {
     hashPassword,
     // GOLDEN-100 #39: shared timing-oracle guard for the PWA login path.
     dummyPasswordCompare,
+    isReservedUsername,
+    RESERVED_USERNAMES,
     // ANTIGRAVITY LOGIN test hooks (same pattern as middleware/auth's
     // _localRevocationCount): let the suite assert the Google tokeninfo
     // claim checks + username sanitization without a real Google token.

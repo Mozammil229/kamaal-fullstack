@@ -43,6 +43,20 @@ function isPremiumMethod(id) {
     return PREMIUM_METHOD_IDS.has(String(id || '').trim());
 }
 
+// Every methodId a real client may send: internal ids + the frontend
+// alias ids. Anything else is unknown and authorize-patch rejects it
+// (2026-12-24) instead of silently treating it as a free method.
+const KNOWN_METHOD_IDS = new Set([
+    ...KNOWN_IDS,
+    'kammal-method-1', 'kammal-method-2', 'kammal-method-3',
+    'kammal-method-4', 'kammal-method-5', 'kammal-method-6',
+    'kammal-ios-method-1',
+    'method1', 'method2', 'method3', 'method4', 'method5', 'method6', 'pro'
+]);
+function isKnownMethod(id) {
+    return KNOWN_METHOD_IDS.has(String(id || '').trim());
+}
+
 function methodDisplayName(id) {
     const found = PWA_METHODS.find((m) => m.id === id);
     return found ? found.name : 'Kammal Method';
@@ -91,6 +105,8 @@ module.exports = {
     PWA_METHODS,
     methodDisplayName,
     isPremiumMethod,
+    isKnownMethod,
+    KNOWN_METHOD_IDS,
     PREMIUM_METHOD_IDS,
     fileSizeVerdict,
     normalizePatchMethods

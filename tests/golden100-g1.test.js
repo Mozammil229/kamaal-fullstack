@@ -148,10 +148,10 @@ describe('GOLDEN-100 G1 hardening', () => {
         const regD = await call('POST', '/api/auth/register', null, { username: 'g1_d', password: 'password123', email: 'd@g1.example.com', ref: oldCode });
         assert.equal(regD.status, 200, JSON.stringify(regD.json));
         const afterOld = await balances('g1_old');
-        assert.equal(afterOld.credits, beforeOld.credits + 4);
-        assert.equal(afterOld.promo, beforeOld.promo + 4);
+        assert.equal(afterOld.credits, beforeOld.credits + 5);
+        assert.equal(afterOld.promo, beforeOld.promo + 5);
         const dBal = await balances('g1_d');
-        assert.equal(dBal.promo, 2);
+        assert.equal(dBal.promo, 5);
     });
 
     // ---- #49 referral grant partial failure ----
@@ -185,9 +185,9 @@ describe('GOLDEN-100 G1 hardening', () => {
         assert.equal(retry.status, 200, JSON.stringify(retry.json));
         const afterA = await balances('g1_a');
         const afterB = await balances('g1_b');
-        assert.equal(afterA.credits, beforeA.credits + 4);
-        assert.equal(afterA.promo, beforeA.promo + 4);
-        assert.equal(afterB.credits, beforeB.credits + 2);
-        assert.equal(afterB.promo, beforeB.promo + 2);
+        assert.equal(afterA.credits, beforeA.credits + 5);
+        assert.equal(afterA.promo, beforeA.promo + 5);
+        assert.equal(afterB.credits, beforeB.credits + 5);
+        assert.equal(afterB.promo, beforeB.promo + 5);
     });
 });

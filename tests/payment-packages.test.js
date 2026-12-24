@@ -3,7 +3,8 @@
 // OWNER PACKAGES (2026-12-04) — server plan table with prices:
 // 10 credits = Rs 200, 100 credits = Rs 1000, Unlimited lifetime = Rs 4000.
 // Priced packages enforce amount === price BEFORE any DB work (400);
-// legacy PRO/VIP keys stay unpriced (any amount reaches the DB guard).
+// legacy PRO/VIP + MONTHLY/YEARLY are rejected on submit (2026-12-24
+// price-bypass close); they stay in the table for old-proof approve only.
 // 'nayapay' is an accepted method. GET /api/plans serves the same table.
 // No MongoDB needed: bad input fails before DB, good input reaches the
 // 503 DB-offline guard (no MONGODB_URI in this test process).
@@ -149,12 +150,20 @@ describe('submitPaymentProof price enforcement (pre-DB)', () => {
         assert.equal(res.statusCode, 400);
     });
 
-    it('legacy PRO keeps free-amount behaviour (reaches 503 DB guard)', async () => {
+    it('legacy PRO is rejected (unpriced price-bypass close)', async () => {
         const res = mockRes();
         await submitPaymentProof(mockReq({
             method: 'jazzcash', transactionId: VALID_TID, amount: 777, requestedPlan: 'PRO'
         }), res);
-        assert.equal(res.statusCode, 503);
+        assert.equal(res.statusCode, 400);
+    });
+
+    it('legacy VIP is rejected (unpriced price-bypass close)', async () => {
+        const res = mockRes();
+        await submitPaymentProof(mockReq({
+            method: 'jazzcash', transactionId: VALID_TID, amount: 777, requestedPlan: 'VIP'
+        }), res);
+        assert.equal(res.statusCode, 400);
     });
 
     it('rejects unknown requestedPlan with 400 (fail closed, pre-DB)', async () => {
@@ -168,11 +177,13 @@ describe('submitPaymentProof price enforcement (pre-DB)', () => {
         assert.match(res.body.error, /Unknown package/);
     });
 
-    it('accepts a valid proPlan enum value (reaches 503 DB guard)', async () => {
-        const res = mockRes();
-        await submitPaymentProof(mockReq({
-            method: 'jazzcash', transactionId: VALID_TID, amount: 500, requestedPlan: 'monthly'
-        }), res);
-        assert.equal(res.statusCode, 503);
+    it('rejects MONTHLY/YEARLY enum vocabulary (no locked price)', async () => {
+        for (const requestedPlan of ['monthly', 'MONTHLY', 'yearly', 'YEARLY', 'trial', 'none', '']) {
+            const res = mockRes();
+            await submitPaymentProof(mockReq({
+                method: 'jazzcash', transactionId: VALID_TID, amount: 500, requestedPlan
+            }), res);
+            assert.equal(res.statusCode, 400, requestedPlan);
+        }
     });
 });

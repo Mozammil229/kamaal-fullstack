@@ -670,11 +670,11 @@
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Minimum Allowed Version</label>
-                                <input type="text" id="minVersion" value="1.0.0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <input type="text" id="minVersion" placeholder="e.g. 1.0.142" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Latest Version</label>
-                                <input type="text" id="latestVersion" value="3.5.0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <input type="text" id="latestVersion" placeholder="e.g. 1.0.153" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                         </div>
                         <div>
@@ -751,6 +751,27 @@
                     </form>
                 </div>
 
+                <!-- Patch Methods on/off (2026-12-24): toggles server se
+                     render hote hain (admin-auth catalog) — internal ids
+                     is public page mein kabhi nahi likhe jate. -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-emerald-500">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h3 class="text-base font-black text-emerald-400">PATCH METHODS ON / OFF</h3>
+                            <p class="text-xs text-gray-400">Kammal Method 1–6 + Kammal iOS Method 1. Off method server par authorize nahi hota. Kam az kam ek ON rakho.</p>
+                        </div>
+                        <i class="fa-solid fa-sliders text-emerald-400 text-2xl"></i>
+                    </div>
+                    <form id="patchMethodsForm" class="space-y-2.5">
+                        <div id="patchMethodsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <p class="text-gray-500">Loading methods…</p>
+                        </div>
+                        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-xs transition mt-2">
+                            SAVE PATCH METHODS
+                        </button>
+                    </form>
+                </div>
+
                 <!-- 💰 Credit Economy & Registration Defaults -->
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-amber-500">
                     <div class="flex items-center justify-between mb-3">
@@ -769,7 +790,7 @@
                             </div>
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Referral Reward Credits (legacy)</label>
-                                <input type="number" id="referralReward" value="10" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <input type="number" id="referralReward" value="5" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                         </div>
                         <!-- R1/R2 (2026-12-05): referral split rates + transfer limits.
@@ -777,11 +798,11 @@
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Referral: New-User Bonus (promo)</label>
-                                <input type="number" id="referralNewUserBonus" value="2" min="0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <input type="number" id="referralNewUserBonus" value="5" min="0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Referral: Referrer Reward (promo)</label>
-                                <input type="number" id="referralReferrerReward" value="4" min="0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
+                                <input type="number" id="referralReferrerReward" value="5" min="0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Referral: Multiplier (referrer)</label>
@@ -821,6 +842,15 @@
                             SAVE ECONOMY DEFAULTS
                         </button>
                     </form>
+                    <!-- Read-only locked pricing (2026-12-24): display only,
+                         taake panel aur asal packages ka mismatch nazar aye.
+                         Edit yahan se nahi hota — server table hi sach hai. -->
+                    <div class="mt-4 p-3 bg-gray-900/90 rounded-xl border border-gray-800 text-xs text-gray-300 space-y-1">
+                        <div class="font-bold text-amber-300">LOCKED PACKAGES (read-only)</div>
+                        <div>10 credits = Rs 200 · 100 credits = Rs 1,000 · Unlimited Lifetime = Rs 4,000</div>
+                        <div>1 credit per successful patch · Free file limit 100 MB (bari file = Premium)</div>
+                        <div>Referral: new user 5 + referrer 5 credits</div>
+                    </div>
                 </div>
 
                 <!-- 👥 Referral & Transfer Overview (2026-12-05) -->
@@ -872,7 +902,7 @@
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-amber-500">
                     <div class="mb-3">
                         <h3 class="text-base font-black text-amber-400">DECEMBER SPECIAL &amp; NOTIFICATION</h3>
-                        <p class="text-xs text-gray-400">Popup on app open: daily free credits (expire in 24 hours), default 1–25 December. New Year offer stays off until you turn it on. Notification bar shows inside the app (sale / promo / new day).</p>
+                        <p class="text-xs text-gray-400">Popup on app open: daily free credits (expire in 24 hours), default 1–27 December. New Year offer stays off until you turn it on. Notification bar shows inside the app (sale / promo / new day).</p>
                     </div>
                     <form id="promoForm" class="space-y-3">
                         <div class="grid grid-cols-2 gap-3">
@@ -880,6 +910,12 @@
                                 <select id="promoEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON</option><option value="false">OFF</option></select></div>
                             <div><label class="text-[11px] text-gray-400 block mb-1">Free credits / day</label>
                                 <input id="promoDailyCredits" type="number" min="0" max="10" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Campaign start (empty = 1 Dec)</label>
+                                <input id="promoStartsAt" type="datetime-local" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Campaign end (max 27 Dec — backend cap)</label>
+                                <input id="promoEndsAt" type="datetime-local" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
                         </div>
                         <div><label class="text-[11px] text-gray-400 block mb-1">Popup title</label>
                             <input id="promoTitle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
@@ -1487,6 +1523,38 @@
             return headers;
         }
 
+        // Global 401 handling (2026-12-24): ANY admin API 401 (expired
+        // cookie) drops straight to the login overlay — pehle kuch
+        // loaders 401 ko chup chaap nigal lete thay aur panel khali
+        // dikhta tha. Login/logout khud exempt hain (loop na bane);
+        // admin-chats.js bhi isi fetch se guzarta hai.
+        let _admin401Handled = false;
+        const _nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+        window.fetch = async function (input, init) {
+            if (!_nativeFetch) throw new Error('fetch unavailable');
+            const res = await _nativeFetch(input, init);
+            try {
+                const url = String((input && input.url) || input || '');
+                const isAdminApi = url.includes('/api/admin/') || url.includes('/api/web/admin/');
+                const isAuthCall = url.includes('/api/admin/login') || url.includes('/api/admin/logout');
+                if (res.status === 401 && isAdminApi && !isAuthCall && !_admin401Handled) {
+                    _admin401Handled = true;
+                    logoutAdmin();
+                }
+            } catch (_) {}
+            return res;
+        };
+
+        // Screenshot URL scheme check (2026-12-24): sirf https: link ya
+        // data:image (jpeg/png/webp) — javascript:/data:text/html kabhi
+        // href/src mein nahi jayega.
+        function safeScreenshotUrl(url) {
+            const u = String(url || '').trim();
+            if (/^https:\/\/[^\s]+$/i.test(u)) return u;
+            if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(u)) return u;
+            return '';
+        }
+
         // Initialize Authentication on load
         window.addEventListener('DOMContentLoaded', () => {
             // Drop any pre-fix stored token (ZD-AD-02 cleanup).
@@ -2002,13 +2070,15 @@
                     document.getElementById('ovTotalReferrals').innerText = o.totalReferrals;
                     document.getElementById('ovReferralCredits').innerText = `${o.totalCreditsGranted} (${o.newUserCreditsGranted} + ${o.referrerCreditsGranted})`;
                     document.getElementById('ovTopReferrers').innerHTML = o.topReferrers.length
-                        ? o.topReferrers.map((t) => `<div>@${esc(t.username)} — ${t.referrals} referrals · ${t.creditsEarned} credits earned</div>`).join('')
+                        ? o.topReferrers.map((t) => `<div>@${esc(t.username)} — ${Number(t.referrals) || 0} referrals · ${Number(t.creditsEarned) || 0} credits earned</div>`).join('')
                         : 'No referrals yet.';
                     document.getElementById('ovRecentReferrals').innerHTML = o.recent.length
-                        ? o.recent.map((r) => `<div>@${esc(r.referredUsername)} joined via @${esc(r.referrerUsername)} (+${r.referredCredits}/+${r.referrerCredits}) · ${esc(when(r.createdAt))}</div>`).join('')
+                        ? o.recent.map((r) => `<div>@${esc(r.referredUsername)} joined via @${esc(r.referrerUsername)} (+${Number(r.referredCredits) || 0}/+${Number(r.referrerCredits) || 0}) · ${esc(when(r.createdAt))}</div>`).join('')
                         : 'No referral events yet.';
                 }
-            } catch (_) {}
+            } catch (e) {
+                document.getElementById('ovTopReferrers').innerText = 'Error loading referral overview: ' + e.message;
+            }
             try {
                 const res = await fetch('/api/admin/transfers/overview', { headers: getAuthHeaders() });
                 if (res.status === 401) { logoutAdmin(); return; }
@@ -2018,10 +2088,12 @@
                     document.getElementById('ovTotalTransfers').innerText = o.totalTransfers;
                     document.getElementById('ovTotalTransferred').innerText = o.totalTransferred;
                     document.getElementById('ovRecentTransfers').innerHTML = o.recent.length
-                        ? o.recent.map((t) => `<div>@${esc(t.fromUsername)} → @${esc(t.toUsername)} · ${t.amount} credits · ${esc(when(t.createdAt))}</div>`).join('')
+                        ? o.recent.map((t) => `<div>@${esc(t.fromUsername)} → @${esc(t.toUsername)} · ${Number(t.amount) || 0} credits · ${esc(when(t.createdAt))}</div>`).join('')
                         : 'No transfers yet.';
                 }
-            } catch (_) {}
+            } catch (e) {
+                document.getElementById('ovRecentTransfers').innerText = 'Error loading transfers overview: ' + e.message;
+            }
         }
 
         async function fetchTelemetry() {
@@ -2051,7 +2123,9 @@
                     document.getElementById('statDbDot').className = `w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`;
                     document.getElementById('statDbText').innerText = t.dbStatus || 'ONLINE';
                 }
-            } catch (_) {}
+            } catch (e) {
+                document.getElementById('statDbText').innerText = 'Error: ' + e.message;
+            }
         }
 
         async function fetchUsers(isSilent = false) {
@@ -2071,7 +2145,14 @@
                     }
                     renderDashboard();
                 }
-            } catch (_) {}
+            } catch (e) {
+                if (!isSilent) {
+                    document.getElementById('usersTableBody').innerHTML =
+                        '<tr><td colspan="6" class="p-6 text-center text-rose-400">Error loading users: ' + escapeHtml(e.message) + '</td></tr>';
+                } else {
+                    document.getElementById('statDbText').innerText = 'Error: ' + e.message;
+                }
+            }
         }
 
         function renderUsersTable(users) {
@@ -2180,7 +2261,7 @@
             const statusFilter = document.getElementById('userStatusFilter').value;
 
             let filtered = allUsersData.filter(u => 
-                u.username.toLowerCase().includes(query) ||
+                String(u.username || '').toLowerCase().includes(query) ||
                 (u.phone && u.phone.includes(query)) ||
                 (u.deviceId && u.deviceId.toLowerCase().includes(query))
             );
@@ -2299,6 +2380,13 @@
             const status = document.getElementById('editStatus').value;
             const expiryDateVal = document.getElementById('editExpiryDate').value;
 
+            if (Math.abs(Number(credits) || 0) >= 10000) {
+                const okBig = await adminConfirm(
+                    'Bara credit change: @' + username + ' par ' + creditAction + ' ' + credits + ' credits. Pakka save karna hai?',
+                    'Save big change');
+                if (!okBig) return;
+            }
+
             const payload = {
                 username,
                 name: document.getElementById('editName').value,
@@ -2409,6 +2497,7 @@
         document.getElementById('killswitchForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const enabled = document.getElementById('freezeToggle').checked;
+            if (enabled && !(await adminConfirm('Maintenance freeze ON karne se regular users app use nahi kar sakenge. Pakka freeze lagana hai?', 'Freeze'))) return;
             const upgradeTitle = document.getElementById('upgradeTitle').value;
             const message = document.getElementById('freezeMessage').value;
             const countdownVal = document.getElementById('upgradeCountdown').value;
@@ -2445,6 +2534,10 @@
             const updateUrl = document.getElementById('updateUrl').value;
             const updateNotes = document.getElementById('updateNotes').value;
             const forceUpdate = document.getElementById('forceUpdateToggle').checked;
+            if (!minAppVersion.trim() || !latestAppVersion.trim()) {
+                alert('Version fields khali hain — pehle server se load hone do, phir save karo. Purani/stale version save nahi hogi.');
+                return;
+            }
 
             try {
                 const res = await fetch('/api/admin/config/update', {
@@ -2626,43 +2719,94 @@
                     if (data.whiteLabel && data.whiteLabel.supportContact) {
                         document.getElementById('supportContact').value = data.whiteLabel.supportContact;
                     }
-                    // R1/R2 (2026-12-05): referral split rates + transfer limits.
-                    if (data.referralNewUserBonus !== undefined) document.getElementById('referralNewUserBonus').value = data.referralNewUserBonus;
-                    if (data.referralReferrerReward !== undefined) document.getElementById('referralReferrerReward').value = data.referralReferrerReward;
-                    if (data.referralMultiplier !== undefined) document.getElementById('referralMultiplier').value = data.referralMultiplier;
-                    if (data.referralMaxPerDayPerReferrer !== undefined) document.getElementById('referralMaxPerDayPerReferrer').value = data.referralMaxPerDayPerReferrer;
-                    if (data.transferMaxPerTx !== undefined) document.getElementById('transferMaxPerTx').value = data.transferMaxPerTx;
-                    if (data.transferDailyCap !== undefined) document.getElementById('transferDailyCap').value = data.transferDailyCap;
-                    // Glass engine default (2026-12-06).
-                    if (data.defaultGlassEngine !== undefined) document.getElementById('defaultGlassEngine').value = data.defaultGlassEngine;
-                    if (data.onlineTool) {
-                        document.getElementById('otEnabled').value = data.onlineTool.enabled === false ? 'false' : 'true';
-                        if (data.onlineTool.minCredits !== undefined) document.getElementById('otMinCredits').value = data.onlineTool.minCredits;
-                        if (data.onlineTool.theme) document.getElementById('otTheme').value = data.onlineTool.theme;
-                        if (data.onlineTool.customPath) document.getElementById('otCustomPath').value = data.onlineTool.customPath;
-                    }
-                    // GOLDEN-100 G2: WhatsApp templates form values.
-                    if (data.whatsappTemplates) {
-                        const wt = data.whatsappTemplates;
-                        const setTpl = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.value = v || ''; };
-                        setTpl('waTplOtp', wt.otp);
-                        setTpl('waTplWelcome', wt.welcome);
-                        setTpl('waTplPaymentApproved', wt.payment_approved);
-                        setTpl('waTplPaymentRejected', wt.payment_rejected);
-                        setTpl('waTplReferralReward', wt.referral_reward);
-                        setTpl('waTplCreditsReceived', wt.credits_received);
-                    }
                 }
 
-                const aiRes = await fetch('/api/ai/system-prompt');
-                const aiData = await aiRes.json();
-                if (aiData.success) {
-                    if (aiData.currentModel) document.getElementById('aiModelSelect').value = aiData.currentModel;
-                    if (aiData.systemPrompt) document.getElementById('aiSystemPromptText').value = aiData.systemPrompt;
-                    if (aiData.liveInstructions !== undefined) document.getElementById('aiLiveInstructionsText').value = aiData.liveInstructions || '';
+                // Economy + AI + methods + templates (2026-12-24): ye
+                // values admin-auth config se aati hain. Public config /
+                // user-auth AI endpoint inhein kabhi deta hi nahi tha,
+                // is liye form stale defaults (2/10, khali prompt) dikha
+                // kar Save par live values overwrite kar deta tha.
+                const admRes = await fetch('/api/admin/config', { headers: getAuthHeaders() });
+                const adm = await admRes.json();
+                if (!adm.success) throw new Error(adm.error || 'Admin config load failed');
+                const setNum = (id, v) => { if (v !== undefined && v !== null) document.getElementById(id).value = v; };
+                setNum('defaultSignupCredits', adm.defaultSignupCredits);
+                setNum('referralReward', adm.referralReward);
+                setNum('referralNewUserBonus', adm.referralNewUserBonus);
+                setNum('referralReferrerReward', adm.referralReferrerReward);
+                setNum('referralMultiplier', adm.referralMultiplier);
+                setNum('referralMaxPerDayPerReferrer', adm.referralMaxPerDayPerReferrer);
+                setNum('transferMaxPerTx', adm.transferMaxPerTx);
+                setNum('transferDailyCap', adm.transferDailyCap);
+                if (adm.defaultGlassEngine !== undefined) document.getElementById('defaultGlassEngine').value = adm.defaultGlassEngine;
+                if (adm.onlineTool) {
+                    document.getElementById('otEnabled').value = adm.onlineTool.enabled === false ? 'false' : 'true';
+                    setNum('otMinCredits', adm.onlineTool.minCredits);
+                    if (adm.onlineTool.theme) document.getElementById('otTheme').value = adm.onlineTool.theme;
+                    if (adm.onlineTool.customPath) document.getElementById('otCustomPath').value = adm.onlineTool.customPath;
                 }
-            } catch (_) {}
+                if (adm.whatsappTemplates) {
+                    const wt = adm.whatsappTemplates;
+                    const setTpl = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.value = v || ''; };
+                    setTpl('waTplOtp', wt.otp);
+                    setTpl('waTplWelcome', wt.welcome);
+                    setTpl('waTplPaymentApproved', wt.payment_approved);
+                    setTpl('waTplPaymentRejected', wt.payment_rejected);
+                    setTpl('waTplReferralReward', wt.referral_reward);
+                    setTpl('waTplCreditsReceived', wt.credits_received);
+                }
+                // AI config current values (model / prompt / live).
+                if (adm.currentModel) document.getElementById('aiModelSelect').value = adm.currentModel;
+                if (adm.systemPrompt !== undefined) document.getElementById('aiSystemPromptText').value = adm.systemPrompt || '';
+                if (adm.liveInstructions !== undefined) document.getElementById('aiLiveInstructionsText').value = adm.liveInstructions || '';
+                renderPatchMethods(adm.patchMethodCatalog || [], adm.patchMethods || {});
+            } catch (e) {
+                document.getElementById('patchMethodsList').innerHTML =
+                    '<p class="text-rose-400">Error loading App Control config: ' + escapeHtml(e.message) + ' — Save dabane se pehle page refresh karo, warna purani values overwrite ho sakti hain.</p>';
+            }
         }
+
+        // Patch Methods toggles (2026-12-24): catalog + disabled list
+        // admin-auth config se; save existing config/update patchMethods.
+        let _patchMethodDefaultId = null;
+        function renderPatchMethods(catalog, patchMethods) {
+            const box = document.getElementById('patchMethodsList');
+            const disabled = new Set((patchMethods && patchMethods.disabledIds) || []);
+            _patchMethodDefaultId = (patchMethods && patchMethods.defaultId) || null;
+            if (!catalog.length) {
+                box.innerHTML = '<p class="text-rose-400">Methods load nahi hue — page refresh karo.</p>';
+                return;
+            }
+            box.innerHTML = catalog.map((m) => `
+                            <label class="flex items-center space-x-2.5 p-2.5 bg-gray-900/90 rounded-xl border border-gray-800 cursor-pointer">
+                                <input type="checkbox" class="patch-method-toggle w-4 h-4 accent-emerald-500" data-method-id="${escapeHtml(m.id)}" ${disabled.has(m.id) ? '' : 'checked'}>
+                                <span>${escapeHtml(m.name)}${m.premium ? ' (Premium)' : ''}</span>
+                            </label>`).join('');
+        }
+        document.getElementById('patchMethodsForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const toggles = [...document.querySelectorAll('.patch-method-toggle')];
+            if (!toggles.length) return alert('Methods load nahi hue — pehle App Control dobara kholo.');
+            const disabledIds = toggles.filter((t) => !t.checked).map((t) => t.dataset.methodId);
+            if (disabledIds.length >= toggles.length) return alert('Saare methods off nahi ho sakte — kam az kam ek ON rakho.');
+            const defaultId = disabledIds.includes(_patchMethodDefaultId) ? null : _patchMethodDefaultId;
+            try {
+                const res = await fetch('/api/admin/config/update', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ patchMethods: { disabledIds, defaultId } })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    _patchMethodDefaultId = defaultId;
+                    alert('Patch Methods saved! Off: ' + (disabledIds.length || 'none'));
+                } else {
+                    alert(data.error || 'Failed to save patch methods');
+                }
+            } catch (err) {
+                alert(err.message);
+            }
+        });
 
 
         // DECEMBER SPECIAL (2026-12-10): promo + notification load/save.
@@ -2670,13 +2814,15 @@
             try {
                 const res = await fetch('/api/admin/promo', { headers: getAuthHeaders() });
                 const data = await res.json();
-                if (!data.success) return;
+                if (!data.success) throw new Error(data.error || 'Promo load failed');
                 const c = data.promoCampaign || {}; const n = data.appNotification || {};
                 document.getElementById('promoEnabled').value = c.enabled === false ? 'false' : 'true';
                 document.getElementById('promoDailyCredits').value = c.dailyCredits ?? 2;
                 document.getElementById('promoTitle').value = c.title || '';
                 document.getElementById('promoMessage').value = c.message || '';
                 document.getElementById('promoNewYear').value = c.newYearEnabled === true ? 'true' : 'false';
+                document.getElementById('promoStartsAt').value = c.startsAt ? new Date(c.startsAt).toISOString().slice(0, 16) : '';
+                document.getElementById('promoEndsAt').value = c.endsAt ? new Date(c.endsAt).toISOString().slice(0, 16) : '';
                 document.getElementById('notifEnabled').value = n.enabled === true ? 'true' : 'false';
                 document.getElementById('notifTitle').value = n.title || '';
                 document.getElementById('notifMessage').value = n.message || '';
@@ -2685,7 +2831,10 @@
                 document.getElementById('notifDisplay').value = n.display || 'banner';
                 document.getElementById('notifLinkUrl').value = n.linkUrl || '';
                 document.getElementById('notifLinkLabel').value = n.linkLabel || '';
-            } catch (_) {}
+            } catch (e) {
+                document.getElementById('promoTitle').value = '';
+                document.getElementById('promoMessage').value = 'Error loading promo: ' + e.message + ' — Save se pehle refresh karo.';
+            }
         }
         // Admin message templates: preset title/message/display bhar deta hai.
         const NOTIF_TEMPLATES = {
@@ -2716,6 +2865,8 @@
                             dailyCredits: Number(document.getElementById('promoDailyCredits').value),
                             title: document.getElementById('promoTitle').value,
                             message: document.getElementById('promoMessage').value,
+                            startsAt: document.getElementById('promoStartsAt').value ? new Date(document.getElementById('promoStartsAt').value).toISOString() : null,
+                            endsAt: document.getElementById('promoEndsAt').value ? new Date(document.getElementById('promoEndsAt').value).toISOString() : null,
                             newYearEnabled: document.getElementById('promoNewYear').value === 'true'
                         },
                         appNotification: {
@@ -2769,6 +2920,7 @@
             e.preventDefault();
             const text = document.getElementById('broadcastText').value.trim();
             if (!text) return alert("Please enter broadcast message text.");
+            if (!(await adminConfirm('Ye broadcast ALL USERS ko jayega:\n\n' + text + '\n\nPakka bhejna hai?', 'Send to all users'))) return;
 
             try {
                 const res = await fetch('/api/admin/chat/broadcast', {
@@ -2840,26 +2992,30 @@
                         <p class="text-xs text-gray-300">Amount: <strong>PKR ${Number(p.amount || 0)}</strong></p>
                         <p class="text-xs text-gray-300 font-mono">TxID: <span class="text-sky-300">${escapeHtml(p.transactionId || '')}</span></p>
                         <p class="text-[10px] text-gray-500">${p.createdAt ? escapeHtml(new Date(p.createdAt).toLocaleString()) : ''}</p>
+                        ${p.adminNote ? `<p class="text-xs mt-2 px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300">⚠ ${escapeHtml(p.adminNote)}</p>` : ''}
                         ${p.hasScreenshot ? `
                             <button onclick="viewScreenshot(${q(p._id)}, this)" class="mt-2 w-full bg-sky-600/80 hover:bg-sky-500 text-white font-bold py-1.5 rounded-xl text-xs">
                                 View Screenshot
                             </button>
                             <div id="shot-${escapeHtml(p._id)}" class="hidden mt-2"></div>
-                        ` : (p.screenshotState === 'expired' ? `<p class="text-xs mt-2 text-gray-500">Screenshot expired (auto-deleted after 2 days)</p>` : (p.screenshotUrl ? `<p class="text-xs mt-2"><a href="${escapeHtml(p.screenshotUrl)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : ''))}
+                        ` : (p.screenshotState === 'expired' ? `<p class="text-xs mt-2 text-gray-500">Screenshot expired (auto-deleted after 2 days)</p>` : (safeScreenshotUrl(p.screenshotUrl) ? `<p class="text-xs mt-2"><a href="${escapeHtml(safeScreenshotUrl(p.screenshotUrl))}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Screenshot (link)</a></p>` : ''))}
 
                         ${p.status === 'pending' ? `
                             <div class="flex space-x-2 mt-4">
                                 <button onclick="reviewPayment(${q(p._id)}, true, ${Number(p.requestedCredits) || 0}, ${q(p.requestedPlan || '')}, ${q(p.username || '')}, ${Number(p.amount) || 0})" class="w-1/2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 rounded-xl text-xs">
                                     Approve
                                 </button>
-                                <button onclick="reviewPayment(${q(p._id)}, false)" class="w-1/2 bg-rose-600 hover:bg-rose-500 text-white font-bold py-2 rounded-xl text-xs">
+                                <button onclick="reviewPayment(${q(p._id)}, false, 0, '', ${q(p.username || '')}, 0)" class="w-1/2 bg-rose-600 hover:bg-rose-500 text-white font-bold py-2 rounded-xl text-xs">
                                     Reject
                                 </button>
                             </div>
                         ` : ''}
                     </div>
                 `).join('');
-            } catch (_) {}
+            } catch (e) {
+                document.getElementById('paymentsList').innerHTML =
+                    '<div class="col-span-full p-8 text-center text-rose-400 glass-card rounded-2xl">Error loading payments: ' + escapeHtml(e.message) + '</div>';
+            }
         }
 
         // Payment screenshot (2026-12-04): fetched one-by-one from the
@@ -2878,8 +3034,8 @@
                     headers: getAuthHeaders()
                 });
                 const data = await res.json();
-                if (data.success && data.screenshotData) {
-                    box.innerHTML = '<img src="' + escapeHtml(data.screenshotData) + '" alt="Payment screenshot" class="w-full rounded-xl border border-gray-700">';
+                if (data.success && safeScreenshotUrl(data.screenshotData)) {
+                    box.innerHTML = '<img src="' + escapeHtml(safeScreenshotUrl(data.screenshotData)) + '" alt="Payment screenshot" class="w-full rounded-xl border border-gray-700">';
                     box.classList.remove('hidden');
                     if (btn) btn.textContent = 'Hide Screenshot';
                 } else {
@@ -2962,14 +3118,14 @@
                     <div class="glass-card p-4 rounded-2xl border border-gray-800">
                         <div class="flex items-center justify-between mb-2">
                             <span class="font-bold text-white">@${escapeHtml(r.username)}</span>
-                            <button onclick="deleteCrashReport('${id}')" class="text-[10px] text-red-300 hover:text-red-200 border border-red-500/30 rounded-lg px-2 py-1">
+                            <button onclick="deleteCrashReport(${q(r._id)})" class="text-[10px] text-red-300 hover:text-red-200 border border-red-500/30 rounded-lg px-2 py-1">
                                 <i class="fa-solid fa-trash mr-1"></i>Delete
                             </button>
                         </div>
                         <p class="text-xs text-gray-300">Device: <strong class="text-white">${escapeHtml(r.deviceModel) || '—'}</strong></p>
                         <p class="text-xs text-gray-300">Android: <strong class="text-white">${escapeHtml(r.androidVersion) || '—'}</strong> &middot; App: <strong class="text-white">${escapeHtml(r.appVersion) || '—'}${r.appVersionCode ? ' (' + escapeHtml(r.appVersionCode) + ')' : ''}</strong></p>
                         <p class="text-[10px] text-gray-500 font-mono mt-1">Crashed: ${escapeHtml(crashed)}</p>
-                        <button onclick="toggleCrashTrace('${id}')" class="mt-2 text-[11px] text-sky-300 hover:text-sky-200 font-bold">
+                        <button onclick="toggleCrashTrace(${q(r._id)})" class="mt-2 text-[11px] text-sky-300 hover:text-sky-200 font-bold">
                             <i class="fa-solid fa-chevron-down mr-1"></i>Stack trace
                         </button>
                         <pre id="trace-${id}" class="hidden mt-2 p-3 bg-gray-950/80 rounded-xl border border-gray-800 text-[10px] font-mono text-gray-300 max-h-64 overflow-y-auto custom-scroll whitespace-pre-wrap break-words">${escapeHtml(r.stackTrace) || '(empty)'}</pre>
@@ -3167,7 +3323,7 @@
                                 <div class="min-w-0">
                                     <span class="font-mono text-white font-bold">****${apkEsc(k.last4.slice(-4))}</span>
                                     ${k.label ? `<span class="text-gray-400"> • ${apkEsc(k.label)}</span>` : ''}
-                                    <span class="text-[10px] text-gray-400 block">Used ${k.usageCount}×${k.lastUsedAt ? ' • last ' + new Date(k.lastUsedAt).toLocaleString() : ''}</span>
+                                    <span class="text-[10px] text-gray-400 block">Used ${Number(k.usageCount) || 0}×${k.lastUsedAt ? ' • last ' + new Date(k.lastUsedAt).toLocaleString() : ''}</span>
                                 </div>
                                 ${k.status === 'active'
                                     ? `<button onclick="apkRevokeProvider(${q(k.id)})" class="shrink-0 px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">Revoke</button>`
@@ -3192,7 +3348,7 @@
                             <div class="min-w-0">
                                 <span class="font-mono text-white font-bold">${apkEsc(k.displayId)}</span>
                                 <span class="text-gray-400"> • ${k.tier === 'advance' ? 'Gemini Advance' : 'Gemini Basic'}</span>
-                                <span class="text-[10px] text-gray-400 block">${k.ownerUsername ? 'Attached to @' + apkEsc(k.ownerUsername) : 'UNATTACHED — attach to activate'} • ${k.callsUsed} calls</span>
+                                <span class="text-[10px] text-gray-400 block">${k.ownerUsername ? 'Attached to @' + apkEsc(k.ownerUsername) : 'UNATTACHED — attach to activate'} • ${Number(k.callsUsed) || 0} calls</span>
                             </div>
                             <div class="flex items-center gap-2">
                                 <input type="text" placeholder="@username" value="${apkEsc(k.ownerUsername)}" id="apkAttach-${apkEsc(k.id)}" class="w-32 bg-gray-950 border border-gray-700 rounded-lg px-2 py-1.5 text-[11px] text-white">
@@ -3306,7 +3462,10 @@
                 const res = await fetch('/api/admin/payments/list', { headers: getAuthHeaders() });
                 const data = await res.json();
                 _dashPayments = data.proofs || [];
-            } catch (_) { _dashPayments = _dashPayments || []; }
+            } catch (e) {
+                _dashPayments = _dashPayments || [];
+                document.getElementById('statDbText').innerText = 'Error loading payments: ' + e.message;
+            }
             _dashLoading = false;
             renderDashboard();
         }

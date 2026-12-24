@@ -858,11 +858,34 @@ async function getAdminConfig(req, res) {
     }
     try {
         const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
+        const { PWA_METHODS } = require('../patch/pwaMethods');
         return res.json({
             success: true,
             patchMethods: conf?.patchMethods || { disabledIds: [], defaultId: null },
+            // Method catalog for the App Control toggles — internal ids
+            // go ONLY to the authenticated admin (never the public
+            // config, never baked into the public admin.html).
+            patchMethodCatalog: PWA_METHODS.map((m) => ({
+                id: m.id, name: m.name, premium: !!m.premium
+            })),
             onlineTool: conf?.onlineTool || {},
-            whatsappTemplates: conf?.whatsappTemplates || {}
+            whatsappTemplates: conf?.whatsappTemplates || {},
+            // Economy + AI form values (2026-12-24): the panel used to
+            // load these from the public config / user-auth AI endpoint,
+            // which never carried them — Save then overwrote live values
+            // with stale form defaults. Defaults mirror AppConfig.
+            defaultSignupCredits: conf?.defaultSignupCredits ?? 2,
+            referralReward: conf?.referralReward ?? 5,
+            referralNewUserBonus: conf?.referralNewUserBonus ?? 5,
+            referralReferrerReward: conf?.referralReferrerReward ?? 5,
+            referralMultiplier: conf?.referralMultiplier ?? 1,
+            referralMaxPerDayPerReferrer: conf?.referralMaxPerDayPerReferrer ?? 20,
+            transferMaxPerTx: conf?.transferMaxPerTx ?? 50,
+            transferDailyCap: conf?.transferDailyCap ?? 100,
+            defaultGlassEngine: conf?.defaultGlassEngine || 'liquid',
+            currentModel: conf?.currentModel || '',
+            systemPrompt: conf?.systemPrompt || '',
+            liveInstructions: conf?.liveInstructions ?? ''
         });
     } catch (e) {
         return serverError(res, e);

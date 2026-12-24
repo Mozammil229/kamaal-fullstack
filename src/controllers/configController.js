@@ -59,8 +59,8 @@ let localConfig = {
     referralReward: 5,
     // R1/R2 (2026-12-05): referral split rates + transfer limits (mirror of
     // AppConfig schema defaults; admin-editable via updateConfig).
-    referralNewUserBonus: 2,
-    referralReferrerReward: 4,
+    referralNewUserBonus: 5,
+    referralReferrerReward: 5,
     referralMultiplier: 1,
     referralMaxPerDayPerReferrer: 20,
     transferMaxPerTx: 50,

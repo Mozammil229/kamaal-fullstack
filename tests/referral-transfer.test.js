@@ -2,7 +2,7 @@
 // Real Express app + real Mongoose against mongodb-memory-server (same
 // pattern as stage-b-idor.test.js).
 //
-// R1: split admin-configurable rewards (new user +2 promo, referrer +4
+// R1: split admin-configurable rewards (new user +5 promo, referrer +5
 // promo by default), GET /api/referral/me analytics, register applies
 // ?ref= attribution, one reward per referred user ever, self-referral
 // blocked, invalid code = no reward but registration succeeds, daily cap.
@@ -83,26 +83,26 @@ describe('R1 referral + R2 transfer', () => {
 
     // ------------------------------------------------------------- R1 ---
 
-    it('R1: register with ref grants +2 promo to new user, +4 promo to referrer', async () => {
+    it('R1: register with ref grants +5 promo to new user, +5 promo to referrer', async () => {
         const regB = await call('POST', '/api/auth/register', null, {
             username: 'ref_b', password: 'password123', email: 'b@ref.example.com', ref: codeA
         });
         assert.equal(regB.status, 200, JSON.stringify(regB.json));
         assert.equal(regB.json.referralApplied, true);
         const b = await balances('ref_b');
-        assert.equal(b.credits, 4); // 2 signup + 2 referral bonus
-        assert.equal(b.promo, 2);
+        assert.equal(b.credits, 7); // 2 signup + 5 referral bonus
+        assert.equal(b.promo, 5);
         assert.equal(b.transferable, 2);
         const a = await balances('ref_a');
-        assert.equal(a.credits, 6); // 2 signup + 4 referrer reward
-        assert.equal(a.promo, 4);
+        assert.equal(a.credits, 7); // 2 signup + 5 referrer reward
+        assert.equal(a.promo, 5);
         // Ledger rows on both sides.
         const txA = await Transaction.find({ username: 'ref_a', type: 'referral_bonus' }).lean();
         const txB = await Transaction.find({ username: 'ref_b', type: 'referral_bonus' }).lean();
         assert.equal(txA.length, 1);
-        assert.equal(txA[0].creditsChange, 4);
+        assert.equal(txA[0].creditsChange, 5);
         assert.equal(txB.length, 1);
-        assert.equal(txB[0].creditsChange, 2);
+        assert.equal(txB[0].creditsChange, 5);
     });
 
     it('R1: one reward per referred user ever (second apply -> 409, no double grant)', async () => {
@@ -110,7 +110,7 @@ describe('R1 referral + R2 transfer', () => {
         const again = await call('POST', '/api/referral/apply', regB2token, { code: codeA });
         assert.equal(again.status, 409, JSON.stringify(again.json));
         const b = await balances('ref_b');
-        assert.equal(b.credits, 4);
+        assert.equal(b.credits, 7);
     });
 
     it('R1: self-referral blocked', async () => {
@@ -136,13 +136,13 @@ describe('R1 referral + R2 transfer', () => {
         assert.equal(me.json.link, `https://kamaal-patcher-antigravity.vercel.app/?ref=${codeA}`);
         assert.equal(me.json.referredCount, 1);
         assert.equal(me.json.successfulReferrals, 1);
-        assert.equal(me.json.creditsEarned, 4);
+        assert.equal(me.json.creditsEarned, 5);
         assert.equal(me.json.pendingRewards, 0);
-        assert.equal(me.json.newUserBonus, 2);
-        assert.equal(me.json.referrerReward, 4);
+        assert.equal(me.json.newUserBonus, 5);
+        assert.equal(me.json.referrerReward, 5);
         assert.equal(me.json.history.length, 1);
         assert.equal(me.json.history[0].referredUsername, 'ref_b');
-        assert.equal(me.json.history[0].credits, 4);
+        assert.equal(me.json.history[0].credits, 5);
     });
 
     it('R1: GET /api/referral/me requires auth', async () => {
@@ -163,11 +163,11 @@ describe('R1 referral + R2 transfer', () => {
         const d = await balances('ref_d');
         assert.equal(d.promo, 3);
         const a = await balances('ref_a');
-        assert.equal(a.promo, 4 + 10); // floor(5 * 2) = 10
+        assert.equal(a.promo, 5 + 10); // floor(5 * 2) = 10
         // Restore defaults for later tests.
         await AppConfig.findOneAndUpdate(
             { key: 'global_config' },
-            { $set: { referralNewUserBonus: 2, referralReferrerReward: 4, referralMultiplier: 1 } }
+            { $set: { referralNewUserBonus: 5, referralReferrerReward: 5, referralMultiplier: 1 } }
         );
     });
 
@@ -201,7 +201,7 @@ describe('R1 referral + R2 transfer', () => {
     // ------------------------------------------------------------- R2 ---
 
     it('R2: transfer moves purchased credits, ledger rows both sides', async () => {
-        // ref_a: credits 16 (2 signup + 4 + 10 promo), promo 14 -> transferable 2.
+        // ref_a: credits 17 (2 signup + 5 + 10 promo), promo 15 -> transferable 2.
         // Give ref_a purchased credits first.
         await User.updateOne({ username: 'ref_a' }, { $inc: { credits: 10 } });
         const before = await balances('ref_a');
@@ -213,8 +213,8 @@ describe('R1 referral + R2 transfer', () => {
         const b = await balances('ref_b');
         assert.equal(a.credits, before.credits - 5);
         assert.equal(a.promo, before.promo); // promo subset untouched by transfer
-        assert.equal(b.credits, 9); // 4 + 5
-        assert.equal(b.promo, 2); // received credits are purchased/transferable
+        assert.equal(b.credits, 12); // 7 + 5
+        assert.equal(b.promo, 5); // received credits are purchased/transferable
         const out = await Transaction.find({ username: 'ref_a', type: 'transfer_out' }).lean();
         const inn = await Transaction.find({ username: 'ref_b', type: 'transfer_in' }).lean();
         assert.equal(out.length, 1);
@@ -224,7 +224,7 @@ describe('R1 referral + R2 transfer', () => {
     });
 
     it('R2: promo credits cannot be transferred (402 beyond transferable)', async () => {
-        // ref_b: credits 9, promo 2 -> transferable 7. Try 8.
+        // ref_b: credits 12, promo 5 -> transferable 7. Try 8.
         const tokenB = (await call('POST', '/api/auth/login', null, { username: 'ref_b', password: 'password123' })).json.token;
         const t = await call('POST', '/api/credits/transfer', tokenB, { toUsername: 'ref_a', amount: 8 });
         assert.equal(t.status, 402, JSON.stringify(t.json));
@@ -258,13 +258,13 @@ describe('R1 referral + R2 transfer', () => {
     });
 
     it('R2: promo-first spend — patch deduct shrinks promo before purchased', async () => {
-        // ref_b: credits 9, promo 2. Deduct 1 -> promo 1, credits 8.
+        // ref_b: credits 12, promo 5. Deduct 1 -> promo 4, credits 11.
         const tokenB = (await call('POST', '/api/auth/login', null, { username: 'ref_b', password: 'password123' })).json.token;
         const d = await call('POST', '/api/deduct', tokenB, { amount: 1, reason: 'video patch' });
         assert.equal(d.status, 200, JSON.stringify(d.json));
         const b = await balances('ref_b');
-        assert.equal(b.credits, 8);
-        assert.equal(b.promo, 1);
+        assert.equal(b.credits, 11);
+        assert.equal(b.promo, 4);
     });
 
     it('R2: GET /api/credits exposes promo + transferable split', async () => {
