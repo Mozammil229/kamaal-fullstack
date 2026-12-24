@@ -81,10 +81,6 @@ router.get('/config', adminController.getAdminConfig);
 const promoController = require('../controllers/promoController');
 router.get('/promo', promoController.getAdminPromo);
 router.post('/promo/update', promoController.updateAdminPromo);
-// REWARDS (2026-12-24): spin/check-in/tasks/offers admin control + log.
-const rewardsController = require('../controllers/rewardsController');
-router.get('/rewards', rewardsController.getAdminRewards);
-router.post('/rewards/update', rewardsController.updateAdminRewards);
 router.post('/config/update', adminController.updateConfig);
 // ADMIN ECONOMY OVERVIEWS (2026-12-05): referral + transfer visibility.
 router.get('/referral/overview', adminController.getReferralOverview);
