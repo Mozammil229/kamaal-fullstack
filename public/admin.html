@@ -2636,6 +2636,7 @@
         document.getElementById('aiConfigForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const currentModel = document.getElementById('aiModelSelect').value;
+            if (!currentModel) return alert('AI model select karo — khali model save nahi hoga.');
             const systemPrompt = document.getElementById('aiSystemPromptText').value.trim();
             const liveInstructions = document.getElementById('aiLiveInstructionsText').value.trim();
 
@@ -2756,7 +2757,19 @@
                     setTpl('waTplCreditsReceived', wt.credits_received);
                 }
                 // AI config current values (model / prompt / live).
-                if (adm.currentModel) document.getElementById('aiModelSelect').value = adm.currentModel;
+                // Stored model 3 options mein na ho (masalan default
+                // gemini-3.6-flash) to dynamic option add karo — warna
+                // select khali dikhta aur Save '' overwrite kar deta.
+                if (adm.currentModel) {
+                    const modelSelect = document.getElementById('aiModelSelect');
+                    if (![...modelSelect.options].some((o) => o.value === adm.currentModel)) {
+                        const opt = document.createElement('option');
+                        opt.value = adm.currentModel;
+                        opt.textContent = adm.currentModel + ' (current)';
+                        modelSelect.appendChild(opt);
+                    }
+                    modelSelect.value = adm.currentModel;
+                }
                 if (adm.systemPrompt !== undefined) document.getElementById('aiSystemPromptText').value = adm.systemPrompt || '';
                 if (adm.liveInstructions !== undefined) document.getElementById('aiLiveInstructionsText').value = adm.liveInstructions || '';
                 renderPatchMethods(adm.patchMethodCatalog || [], adm.patchMethods || {});
@@ -2810,6 +2823,18 @@
 
 
         // DECEMBER SPECIAL (2026-12-10): promo + notification load/save.
+        // Stored ISO (UTC) -> datetime-local value LOCAL time mein.
+        // Seedha toISOString().slice(0,16) UTC wall-clock bhar deta tha
+        // aur save usay local parse karke PKT mein har load/save cycle
+        // 5 ghante peeche dhakel deta tha. Save side pehle hi sahi hai:
+        // new Date(localValue).toISOString() local -> UTC ISO.
+        function toLocalDateTimeInputValue(value) {
+            if (!value) return '';
+            const d = new Date(value);
+            if (Number.isNaN(d.getTime())) return '';
+            const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+            return local.toISOString().slice(0, 16);
+        }
         async function loadPromoAdmin() {
             try {
                 const res = await fetch('/api/admin/promo', { headers: getAuthHeaders() });
@@ -2821,8 +2846,8 @@
                 document.getElementById('promoTitle').value = c.title || '';
                 document.getElementById('promoMessage').value = c.message || '';
                 document.getElementById('promoNewYear').value = c.newYearEnabled === true ? 'true' : 'false';
-                document.getElementById('promoStartsAt').value = c.startsAt ? new Date(c.startsAt).toISOString().slice(0, 16) : '';
-                document.getElementById('promoEndsAt').value = c.endsAt ? new Date(c.endsAt).toISOString().slice(0, 16) : '';
+                document.getElementById('promoStartsAt').value = toLocalDateTimeInputValue(c.startsAt);
+                document.getElementById('promoEndsAt').value = toLocalDateTimeInputValue(c.endsAt);
                 document.getElementById('notifEnabled').value = n.enabled === true ? 'true' : 'false';
                 document.getElementById('notifTitle').value = n.title || '';
                 document.getElementById('notifMessage').value = n.message || '';

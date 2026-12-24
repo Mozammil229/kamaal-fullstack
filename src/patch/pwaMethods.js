@@ -30,35 +30,62 @@ const PWA_METHODS = Object.freeze([
 
 const KNOWN_IDS = new Set(PWA_METHODS.map((m) => m.id));
 
+// Frontend alias ids -> internal id (single source of truth).
+// 'pro' is the Android recipe id: premium, but not a toggleable PWA
+// catalog method, so it canonicalizes to itself.
+const METHOD_ALIASES = Object.freeze({
+    'kammal-ios-method-1': 'patchZeroMethod',
+    'kammal-method-1': 'patchWtmUnknownDuration',
+    'method1': 'patchWtmUnknownDuration',
+    'kammal-method-2': 'patchEditingEnhancerFps',
+    'method2': 'patchEditingEnhancerFps',
+    'kammal-method-3': 'patchCompressbaseRepaired',
+    'method3': 'patchCompressbaseRepaired',
+    'kammal-method-4': 'patchEnhanced',
+    'method4': 'patchEnhanced',
+    'kammal-method-5': 'patchKrypton',
+    'method5': 'patchKrypton',
+    'kammal-method-6': 'patchLodTikV7',
+    'method6': 'patchLodTikV7'
+});
+
+/**
+ * Trim + alias -> internal canonical id, or null when unknown.
+ * Disabled/premium checks MUST run on this, never the raw string:
+ * an OFF method sent as ' kammal-method-1 ' bypassed the raw-string
+ * disabled check (2026-12-24 BugHunter MEDIUM).
+ */
+function canonicalMethodId(id) {
+    const raw = String(id || '').trim();
+    if (!raw) return null;
+    if (KNOWN_IDS.has(raw) || raw === 'pro') return raw;
+    return METHOD_ALIASES[raw] || null;
+}
+
 // Premium-locked methods (2026-12-10 user order): lock server par hai,
 // frontend sirf dikhawa nahi — DevTools/custom code se methodId badal
-// kar bhi Free/Trial authorize nahi ho sakta. Frontend alias ids
-// (kammal-method-4 waghera) bhi yahin map hote hain.
+// kar bhi Free/Trial authorize nahi ho sakta.
+const PREMIUM_INTERNAL_IDS = new Set(PWA_METHODS.filter((m) => m.premium).map((m) => m.id));
 const PREMIUM_METHOD_IDS = new Set([
-    ...PWA_METHODS.filter((m) => m.premium).map((m) => m.id),
-    'kammal-method-4', 'kammal-method-5', 'kammal-method-6',
-    'kammal-ios-method-1', 'method4', 'method5', 'method6', 'pro'
+    ...PREMIUM_INTERNAL_IDS,
+    ...Object.keys(METHOD_ALIASES).filter((a) => PREMIUM_INTERNAL_IDS.has(METHOD_ALIASES[a])),
+    'pro'
 ]);
 function isPremiumMethod(id) {
-    return PREMIUM_METHOD_IDS.has(String(id || '').trim());
+    const canonical = canonicalMethodId(id);
+    return canonical === 'pro' || PREMIUM_INTERNAL_IDS.has(canonical);
 }
 
 // Every methodId a real client may send: internal ids + the frontend
 // alias ids. Anything else is unknown and authorize-patch rejects it
 // (2026-12-24) instead of silently treating it as a free method.
-const KNOWN_METHOD_IDS = new Set([
-    ...KNOWN_IDS,
-    'kammal-method-1', 'kammal-method-2', 'kammal-method-3',
-    'kammal-method-4', 'kammal-method-5', 'kammal-method-6',
-    'kammal-ios-method-1',
-    'method1', 'method2', 'method3', 'method4', 'method5', 'method6', 'pro'
-]);
+const KNOWN_METHOD_IDS = new Set([...KNOWN_IDS, ...Object.keys(METHOD_ALIASES), 'pro']);
 function isKnownMethod(id) {
-    return KNOWN_METHOD_IDS.has(String(id || '').trim());
+    return canonicalMethodId(id) !== null;
 }
 
 function methodDisplayName(id) {
-    const found = PWA_METHODS.find((m) => m.id === id);
+    const found = PWA_METHODS.find((m) => m.id === canonicalMethodId(id));
     return found ? found.name : 'Kammal Method';
 }
 
@@ -104,6 +131,7 @@ module.exports = {
     MAX_FILE_BYTES,
     PWA_METHODS,
     methodDisplayName,
+    canonicalMethodId,
     isPremiumMethod,
     isKnownMethod,
     KNOWN_METHOD_IDS,

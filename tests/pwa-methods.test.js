@@ -11,6 +11,9 @@ const {
     MAX_FILE_BYTES,
     PWA_METHODS,
     methodDisplayName,
+    canonicalMethodId,
+    isPremiumMethod,
+    isKnownMethod,
     fileSizeVerdict,
     normalizePatchMethods
 } = require('../src/patch/pwaMethods');
@@ -34,6 +37,24 @@ test('100 MB rule: exactly 100 MB free-allowed, larger needs Pro', () => {
     assert.equal(fileSizeVerdict(MAX_FILE_BYTES, true), 'ok');
     assert.equal(fileSizeVerdict(MAX_FILE_BYTES + 1, true), 'too-large');
     assert.equal(fileSizeVerdict(undefined, false), 'needs-pro'); // fail closed 2026-12-09
+});
+
+test('canonicalMethodId trims and maps every alias to its internal id', () => {
+    assert.equal(canonicalMethodId('patchKrypton'), 'patchKrypton');
+    assert.equal(canonicalMethodId(' kammal-method-1 '), 'patchWtmUnknownDuration');
+    assert.equal(canonicalMethodId('method1'), 'patchWtmUnknownDuration');
+    assert.equal(canonicalMethodId(' kammal-ios-method-1'), 'patchZeroMethod');
+    assert.equal(canonicalMethodId('method6 '), 'patchLodTikV7');
+    assert.equal(canonicalMethodId('pro'), 'pro');
+    assert.equal(canonicalMethodId('madeUpMethod'), null);
+    assert.equal(canonicalMethodId(''), null);
+    assert.equal(canonicalMethodId(undefined), null);
+    // Premium/known/display all resolve through the canonical id.
+    assert.equal(isPremiumMethod(' kammal-method-5 '), true);
+    assert.equal(isPremiumMethod('method1'), false);
+    assert.equal(isKnownMethod(' method3 '), true);
+    assert.equal(isKnownMethod('nope'), false);
+    assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5');
 });
 
 test('admin method control validation', () => {

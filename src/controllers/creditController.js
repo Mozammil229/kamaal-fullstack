@@ -417,9 +417,14 @@ async function authorizeHold(req, res, purpose) {
             // or a premium/disabled method past the server lock), so a
             // blocked patch costs nothing. Credit still deducts on both
             // free and Pro patches at confirm time (unchanged rule).
+            let canonicalMethodId = '';
             if (!isLive) {
-                const { fileSizeVerdict, methodDisplayName, isKnownMethod } = require('../patch/pwaMethods');
+                const { fileSizeVerdict, methodDisplayName, isKnownMethod, canonicalMethodId: toCanonicalMethodId } = require('../patch/pwaMethods');
                 const rawMethodId = typeof req.body?.methodId === 'string' ? req.body.methodId.trim() : '';
+                // Trim + alias -> internal id ONCE; premium/disabled
+                // checks and the stored hold all use the canonical id,
+                // so ' kammal-method-1 ' cannot bypass an OFF method.
+                canonicalMethodId = toCanonicalMethodId(rawMethodId) || '';
                 // Unknown methodId = 400 (2026-12-24): a made-up id must
                 // not sail through as an unnamed free method. A MISSING
                 // methodId stays allowed — the Android app authorizes
@@ -461,7 +466,7 @@ async function authorizeHold(req, res, purpose) {
                         error: 'Ye file bohat bari hai (2 GB se zyada).'
                     });
                 }
-                const methodId = typeof req.body?.methodId === 'string' ? req.body.methodId : '';
+                const methodId = canonicalMethodId;
                 // Premium method lock SERVER par (2026-12-10): Free/Trial
                 // DevTools/custom code se methodId badal kar bhi Premium
                 // method authorize nahi kar sakta. Trial != Premium.
@@ -564,7 +569,7 @@ async function authorizeHold(req, res, purpose) {
                     username: target,
                     requestId,
                     method: isLive ? 'live_call' : '',
-                    methodId: !isLive && typeof req.body?.methodId === 'string' ? req.body.methodId : '',
+                    methodId: !isLive ? canonicalMethodId : '',
                     purpose: isLive ? 'live_call' : 'patch',
                     used: false,
                     paidAt: null,

@@ -161,4 +161,57 @@ describe('B6 rejected TID resubmit owner-only + B3 authorize gates', () => {
         assert.equal(res.statusCode, 400);
         assert.equal(res.body.code, 'FILE_SIZE_REQUIRED');
     });
+
+    it('authorize-patch rejects an OFF method sent via alias/whitespace', async () => {
+        const AppConfig = require('../src/models/AppConfig');
+        await User.create({ username: 'off_user', passwordHash: 'x', credits: 5 });
+        await AppConfig.findOneAndUpdate(
+            { key: 'global_config' },
+            { $set: { 'patchMethods.disabledIds': ['patchWtmUnknownDuration'] } },
+            { upsert: true }
+        );
+        try {
+            for (const methodId of ['kammal-method-1', ' method1 ', ' patchWtmUnknownDuration ']) {
+                const res = mockRes();
+                await authorizePatch(
+                    { user: { username: 'off_user' }, body: { methodId, fileSizeBytes: 1024 } },
+                    res
+                );
+                assert.equal(res.statusCode, 403, methodId);
+                assert.equal(res.body.code, 'METHOD_OFF', methodId);
+            }
+        } finally {
+            await AppConfig.findOneAndUpdate(
+                { key: 'global_config' },
+                { $set: { 'patchMethods.disabledIds': [] } }
+            );
+        }
+    });
+});
+
+describe('admin.html promo timezone + AI model select', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin.html'), 'utf8');
+
+    it('promo load uses local datetime value; load->save round-trips the instant', () => {
+        assert.ok(html.includes("getElementById('promoStartsAt').value = toLocalDateTimeInputValue(c.startsAt)"));
+        assert.ok(html.includes("getElementById('promoEndsAt').value = toLocalDateTimeInputValue(c.endsAt)"));
+        const m = html.match(/function toLocalDateTimeInputValue\(value\) \{[\s\S]*?\n        \}/);
+        assert.ok(m, 'helper present');
+        const toLocal = new Function(m[0] + '; return toLocalDateTimeInputValue;')();
+        for (const iso of ['2026-12-01T00:00:00.000Z', '2026-12-27T18:59:00.000Z']) {
+            const localValue = toLocal(iso);
+            // Save side: new Date(localValue).toISOString() — same instant back.
+            assert.equal(new Date(localValue).toISOString(), iso, iso + ' via ' + localValue);
+        }
+        assert.equal(toLocal(null), '');
+        assert.equal(toLocal('not-a-date'), '');
+    });
+
+    it('unknown stored AI model gets a dynamic option; empty save is guarded', () => {
+        assert.ok(html.includes("document.createElement('option')"));
+        assert.ok(html.includes('modelSelect.appendChild(opt)'));
+        assert.ok(html.includes("if (!currentModel) return alert('AI model select karo"));
+    });
 });
