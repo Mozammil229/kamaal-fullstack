@@ -13,3 +13,10 @@ button:nth-of-type(2n)::after{animation-delay:1.2s}button:nth-of-type(3n)::after
 @keyframes kamaal-sweep-all{0%{transform:translateX(-130%) skewX(-12deg)}18%,100%{transform:translateX(130%) skewX(-12deg)}}
 @media (prefers-reduced-motion:reduce){button::after,[role="button"]::after,.lq-button::after,.ios-glass-card::after,.crystal-glass::after{animation:none!important;display:none!important}}
 
+
+/* Full-screen sweep Bilal library andaaz (user order 2026-12-24): rang ki lehar poori screen par */
+body::after{content:"";position:fixed;inset:-20% -60%;z-index:9998;pointer-events:none;
+background:linear-gradient(100deg,transparent 38%,rgba(24,200,255,.10) 45%,rgba(47,107,255,.16) 50%,rgba(91,61,255,.14) 54%,rgba(25,224,196,.10) 59%,transparent 66%);
+transform:translateX(-70%) skewX(-8deg);animation:kamaal-full-sweep 7s cubic-bezier(.22,1,.36,1) infinite;will-change:transform,opacity}
+@keyframes kamaal-full-sweep{0%,55%{transform:translateX(-70%) skewX(-8deg);opacity:0}62%{opacity:1}82%,100%{transform:translateX(70%) skewX(-8deg);opacity:0}}
+@media (prefers-reduced-motion:reduce){body::after{animation:none!important;display:none!important}}
