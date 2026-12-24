@@ -72,4 +72,15 @@ const promoClaimRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'T
 router.get('/promo/status', optionalAuthenticateUser, promoStatusRateLimit, promoController.getPromoStatus);
 router.post('/promo/claim', authenticateUser, promoClaimRateLimit, promoController.claimPromo);
 
+// REWARDS (2026-12-24): spin / check-in / daily tasks / history.
+// JWT lazmi, claim endpoints tight rate limit par.
+const rewardsController = require('../controllers/rewardsController');
+const rewardsReadRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
+const rewardsClaimRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many reward attempts. Try again in a minute.' });
+router.get('/rewards/overview', authenticateUser, rewardsReadRateLimit, rewardsController.getOverview);
+router.get('/rewards/history', authenticateUser, rewardsReadRateLimit, rewardsController.getHistory);
+router.post('/rewards/spin', authenticateUser, rewardsClaimRateLimit, rewardsController.postSpin);
+router.post('/rewards/checkin', authenticateUser, rewardsClaimRateLimit, rewardsController.postCheckin);
+router.post('/rewards/tasks/:id/claim', authenticateUser, rewardsClaimRateLimit, rewardsController.postClaimTask);
+
 module.exports = router;

@@ -87,6 +87,59 @@ const AppConfigSchema = new mongoose.Schema({
     // credits (expire 24h), default window 1-27 December (service
     // computes the current year's window when startsAt/endsAt null).
     // New Year campaign stays OFF until admin turns it on.
+    // REWARDS (2026-12-24 user order "admin ma bi yi cheez dalo"):
+    // spin / daily check-in / daily tasks / offers — sab admin panel se
+    // control. Credits promo (non-transferable) balance mein jate hain.
+    rewards: {
+        enabled: { type: Boolean, default: true },
+        spinEnabled: { type: Boolean, default: true },
+        spinsPerDay: { type: Number, default: 1 },
+        spinPrizes: {
+            type: [{
+                credits: { type: Number, default: 0 },
+                weight: { type: Number, default: 1 },
+                label: { type: String, default: '' },
+                _id: false,
+            }],
+            default: [
+                { credits: 0, weight: 40, label: 'Better luck tomorrow' },
+                { credits: 1, weight: 30, label: '+1 credit' },
+                { credits: 2, weight: 18, label: '+2 credits' },
+                { credits: 3, weight: 9, label: '+3 credits' },
+                { credits: 5, weight: 3, label: '+5 credits' },
+            ],
+        },
+        checkinEnabled: { type: Boolean, default: true },
+        checkinRewards: { type: [Number], default: [1, 1, 1, 2, 1, 1, 3] },
+        dailyCap: { type: Number, default: 10 },
+        tasks: {
+            type: [{
+                id: { type: String, default: '' },
+                title: { type: String, default: '' },
+                description: { type: String, default: '' },
+                rewardCredits: { type: Number, default: 1 },
+                enabled: { type: Boolean, default: true },
+                _id: false,
+            }],
+            default: [
+                { id: 'daily-visit', title: 'Daily Visit', description: 'Open Kamaal today', rewardCredits: 1, enabled: true },
+                { id: 'share-app', title: 'Share Kamaal', description: 'Share Kamaal with a friend today', rewardCredits: 1, enabled: true },
+            ],
+        },
+        offers: {
+            type: [{
+                id: { type: String, default: '' },
+                title: { type: String, default: '' },
+                description: { type: String, default: '' },
+                badge: { type: String, default: '' },
+                enabled: { type: Boolean, default: true },
+                _id: false,
+            }],
+            default: [
+                { id: 'december-special', title: 'December Special', description: 'Claim 2 free credits every day until 27 December.', badge: 'Live', enabled: true },
+            ],
+        },
+    },
     promoCampaign: {
         enabled: { type: Boolean, default: true },
         title: { type: String, default: 'December Special' },

@@ -950,6 +950,46 @@
                     </form>
                 </div>
 
+
+                <!-- 🎡 REWARDS: Spin / Check-in / Tasks / Offers (2026-12-24) -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-violet-500">
+                    <div class="mb-3">
+                        <h3 class="text-base font-black text-violet-400">REWARDS — SPIN / CHECK-IN / TASKS / OFFERS</h3>
+                        <p class="text-xs text-gray-400">Wallet ke Daily Rewards Hub ka control. Credits promo (non-transferable) balance mein jate hain. <span id="rewardsStats" class="text-gray-200"></span></p>
+                    </div>
+                    <form id="rewardsForm" class="space-y-3">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Rewards system</label>
+                                <select id="rwEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON</option><option value="false">OFF</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Daily cap (max reward credits/user/day)</label>
+                                <input id="rwDailyCap" type="number" min="0" max="100" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Spin to Earn</label>
+                                <select id="rwSpinEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON</option><option value="false">OFF</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Spins / day</label>
+                                <input id="rwSpinsPerDay" type="number" min="0" max="10" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></div>
+                        </div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Spin prizes — har line: credits,weight,label (weight zyada = zyada chance)</label>
+                            <textarea id="rwSpinPrizes" rows="5" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white font-mono"></textarea></div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Daily Check-in</label>
+                                <select id="rwCheckinEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON</option><option value="false">OFF</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">Check-in rewards Day1–Day7 (comma)</label>
+                                <input id="rwCheckinRewards" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white font-mono" placeholder="1,1,1,2,1,1,3"></div>
+                        </div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Daily tasks — har line: title | description | credits | on/off</label>
+                            <textarea id="rwTasks" rows="4" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></textarea></div>
+                        <div><label class="text-[11px] text-gray-400 block mb-1">Special offers — har line: title | description | badge | on/off</label>
+                            <textarea id="rwOffers" rows="3" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></textarea></div>
+                        <button type="submit" class="glass-card hover:bg-gray-800 px-4 py-2 rounded-xl text-xs text-violet-300 font-bold transition">💾 Save Rewards</button>
+                    </form>
+                    <div class="mt-4">
+                        <div class="text-[11px] text-gray-400 mb-1">Recent reward claims</div>
+                        <div id="rewardsRecent" class="text-xs text-gray-300 space-y-1">—</div>
+                    </div>
+                </div>
+
                 <!-- 💬 WhatsApp Message Templates (GOLDEN-100 G2, 2026-12-05) -->
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-green-500">
                     <div class="mb-3">
@@ -2686,6 +2726,7 @@
         // Load Remote App Config
         async function loadRemoteConfig() {
             loadPromoAdmin();
+            loadRewardsAdmin();
             try {
                 const res = await fetch('/api/app/config');
                 const data = await res.json();
@@ -2908,6 +2949,67 @@
                 });
                 const data = await res.json();
                 alert(data.success ? "✅ Promo & notification saved." : (data.error || 'Failed to save'));
+            } catch (err) { alert(err.message); }
+        });
+
+
+        // REWARDS admin (2026-12-24): spin/check-in/tasks/offers control.
+        const rwEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        async function loadRewardsAdmin() {
+            try {
+                const res = await fetch('/api/admin/rewards', { headers: getAuthHeaders() });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || 'Rewards load failed');
+                const r = data.rewards || {};
+                document.getElementById('rwEnabled').value = r.enabled === false ? 'false' : 'true';
+                document.getElementById('rwSpinEnabled').value = r.spinEnabled === false ? 'false' : 'true';
+                document.getElementById('rwCheckinEnabled').value = r.checkinEnabled === false ? 'false' : 'true';
+                document.getElementById('rwSpinsPerDay').value = r.spinsPerDay ?? 1;
+                document.getElementById('rwDailyCap').value = r.dailyCap ?? 10;
+                document.getElementById('rwSpinPrizes').value = (r.spinPrizes || []).map(p => `${p.credits},${p.weight},${p.label || ''}`).join('\n');
+                document.getElementById('rwCheckinRewards').value = (r.checkinRewards || []).join(',');
+                document.getElementById('rwTasks').value = (r.tasks || []).map(t => `${t.title} | ${t.description || ''} | ${t.rewardCredits} | ${t.enabled === false ? 'off' : 'on'}`).join('\n');
+                document.getElementById('rwOffers').value = (r.offers || []).map(o => `${o.title} | ${o.description || ''} | ${o.badge || ''} | ${o.enabled === false ? 'off' : 'on'}`).join('\n');
+                document.getElementById('rewardsStats').textContent = data.stats ? `Aaj: ${data.stats.claimsToday} claims, ${data.stats.creditsToday} credits diye.` : '';
+                document.getElementById('rewardsRecent').innerHTML = (data.recent || []).length
+                    ? data.recent.map(h => `<div>@${rwEsc(h.username)} · ${rwEsc(h.title || h.type)} · <span class="text-emerald-400 font-bold">+${Number(h.credits) || 0}</span> · ${rwEsc(h.dateKey)}</div>`).join('')
+                    : 'Abhi koi claim nahi.';
+            } catch (e) {
+                document.getElementById('rewardsRecent').textContent = 'Error loading rewards: ' + e.message;
+            }
+        }
+        document.getElementById('rewardsForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const lines = (id) => document.getElementById(id).value.split('\n').map(x => x.trim()).filter(Boolean);
+            const spinPrizes = lines('rwSpinPrizes').map(line => {
+                const [credits, weight, ...label] = line.split(',');
+                return { credits: Number(credits) || 0, weight: Number(weight) || 0, label: label.join(',').trim() };
+            });
+            const tasks = lines('rwTasks').map(line => {
+                const [title, description, credits, onoff] = line.split('|').map(x => (x || '').trim());
+                return { title, description, rewardCredits: Number(credits) || 0, enabled: (onoff || 'on').toLowerCase() !== 'off' };
+            });
+            const offers = lines('rwOffers').map(line => {
+                const [title, description, badge, onoff] = line.split('|').map(x => (x || '').trim());
+                return { title, description, badge, enabled: (onoff || 'on').toLowerCase() !== 'off' };
+            });
+            try {
+                const res = await fetch('/api/admin/rewards/update', {
+                    method: 'POST', headers: getAuthHeaders(),
+                    body: JSON.stringify({ rewards: {
+                        enabled: document.getElementById('rwEnabled').value === 'true',
+                        spinEnabled: document.getElementById('rwSpinEnabled').value === 'true',
+                        checkinEnabled: document.getElementById('rwCheckinEnabled').value === 'true',
+                        spinsPerDay: Number(document.getElementById('rwSpinsPerDay').value),
+                        dailyCap: Number(document.getElementById('rwDailyCap').value),
+                        spinPrizes,
+                        checkinRewards: document.getElementById('rwCheckinRewards').value.split(',').map(x => Number(x.trim()) || 0),
+                        tasks, offers
+                    } })
+                });
+                const data = await res.json();
+                alert(data.success ? '✅ Rewards saved.' : (data.error || 'Failed to save rewards'));
+                if (data.success) loadRewardsAdmin();
             } catch (err) { alert(err.message); }
         });
 
