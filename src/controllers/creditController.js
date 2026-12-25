@@ -1161,6 +1161,47 @@ function getSupportContact(req, res) {
     const wa = (process.env.WHATSAPP_SUPPORT_NUMBER || '').trim().replace(/\D/g, '');
     return res.json({ success: true, whatsappUrl: wa ? `https://wa.me/${wa}` : '' });
 }
+// GET /api/payment/my-proofs (2026-12-25, user screenshot bug): the PWA
+// Wallet > Activity > Payments tab calls this route, but it never existed
+// on the backend — public users saw the raw "Route ... not found" error
+// and Payments (0) even with an approved proof. JWT lazmi, username sirf
+// verified token se (kabhi query/body se nahi), sirf apni proofs wapas
+// hoti hain. Screenshot bytes/URL kabhi return nahi hote (financial PII,
+// admin-only). Shape frontend bundle ke mutabiq hai:
+// { success, proofs: [{ id, method, transactionId, amount,
+//   requestedPlan, status, note, createdAt }] } newest first.
+async function getMyPaymentProofs(req, res) {
+    const username = req.user?.username;
+    if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
+    }
+    try {
+        const proofs = await PaymentProof.find({ username: username.trim() })
+            .select('method transactionId amount requestedPlan requestedCredits status adminNote createdAt')
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .lean();
+        return res.json({
+            success: true,
+            proofs: proofs.map((p) => ({
+                id: String(p._id),
+                method: p.method,
+                transactionId: p.transactionId,
+                amount: p.amount,
+                requestedPlan: p.requestedPlan,
+                requestedCredits: p.requestedCredits,
+                status: p.status,
+                note: p.adminNote || '',
+                createdAt: p.createdAt
+            }))
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 async function submitPaymentProof(req, res) {
     const { method, transactionId, amount, requestedPlan, screenshotUrl, screenshotData } = req.body;
     // SECURITY FIX: username from verified JWT only.
@@ -1325,6 +1366,7 @@ module.exports = {
     releaseLiveCall,
     redeemKey,
     submitPaymentProof,
+    getMyPaymentProofs,
     // FG-9 (R-FG9-05): exported for tests — the pure TID rule.
     isValidTransactionId,
     // DUPLICATE-TID (2026-12-22): exported for tests — TID normaliser.

@@ -55,6 +55,10 @@ router.post('/live/confirm-call', authenticateUser, liveConfirmRateLimit, credit
 router.post('/live/release-call', authenticateUser, liveReleaseRateLimit, creditController.releaseLiveCall);
 router.post('/redeem', authenticateUser, redeemRateLimit, creditController.redeemKey);
 router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditController.submitPaymentProof);
+// 2026-12-25 bug fix: PWA Wallet Payments tab isi route ko call karta hai;
+// route maujood na hone se public user ko raw "Route not found" dikhta tha.
+const myProofsRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
+router.get('/payment/my-proofs', authenticateUser, myProofsRateLimit, creditController.getMyPaymentProofs);
 // OWNER PACKAGES (2026-12-04): server-truth package list for the buy sheet
 // (10 credits Rs 200 / 100 credits Rs 1000 / Unlimited lifetime Rs 4000).
 // JWT like every credit route; static table read, generous bucket.
