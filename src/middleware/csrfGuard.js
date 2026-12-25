@@ -56,6 +56,12 @@ const EXEMPT_PATHS = new Set([
 
 function csrfGuard(req, res, next) {
     if (!STATE_METHODS.has(req.method)) return next();
+    // Bearer-authenticated requests are not ambient credentials — a
+    // cross-site page cannot attach the header — so they skip CSRF even
+    // when a session cookie also rides along (2026-12-25: PWA bearer
+    // backup mode on cookie-capable browsers sent both and 403d).
+    const auth = req.headers['authorization'];
+    if (typeof auth === 'string' && /^Bearer\s+\S/i.test(auth)) return next();
     const cookies = parseCookies(req);
     if (!cookies[ACCESS_COOKIE] && !cookies[ADMIN_COOKIE]) return next(); // Bearer / anonymous: skip.
     if (EXEMPT_PATHS.has(`${req.method} ${req.path}`)) return next();

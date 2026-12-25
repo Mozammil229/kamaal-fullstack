@@ -13,8 +13,14 @@
 //     family.
 //   - Double-submit CSRF token in cookie `kamaal_csrf` (NOT httpOnly,
 //     Path=/), checked by src/middleware/csrfGuard.js.
-// NO token value is ever returned in a response body, and NO token value
-// is ever logged. The stored Android token (User.token) is stripped from
+// NO token value is returned in a response body by default, and NO token
+// value is ever logged. EXCEPTION (2026-12-25, iPhone Safari session fix):
+// a client that explicitly sends tokenMode:'bearer' (body) or header
+// X-Kamaal-Token-Mode: bearer gets the access+refresh pair in the body,
+// because Safari ITP blocks the cross-site cookies outright
+// (kammal.groups.id -> *.vercel.app) and the session died every visit.
+// Same rotating refresh family, same reuse detection, same 15m/30d TTLs;
+// only the transport differs. Cookies are still set as well. The stored Android token (User.token) is stripped from
 // the PWA login/refresh user object — the web client must never see it.
 //
 // Handlers are built by createPwaAuthHandlers(deps) so tests can inject a
@@ -50,6 +56,24 @@ function accessTtlMinutes() {
 function refreshTtlDays() {
     const n = Number(require('../config/env').PWA_REFRESH_TTL_DAYS);
     return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+function wantsBodyTokens(req) {
+    const h = req && req.headers ? String(req.headers['x-kamaal-token-mode'] || '') : '';
+    const b = req && req.body ? String(req.body.tokenMode || '') : '';
+    return h.toLowerCase() === 'bearer' || b.toLowerCase() === 'bearer';
+}
+
+// Refresh token presented via cookie (normal) OR header/body (cookie-
+// blocked browsers). Header/body presence also implies body-token mode.
+function presentedRefreshToken(req) {
+    const cookie = parseCookies(req)[REFRESH_COOKIE];
+    if (cookie) return { value: cookie, viaBody: false };
+    const header = req && req.headers ? req.headers['x-kamaal-refresh-token'] : '';
+    if (typeof header === 'string' && header.trim()) return { value: header.trim(), viaBody: true };
+    const body = req && req.body ? req.body.refreshToken : '';
+    if (typeof body === 'string' && body.trim()) return { value: body.trim(), viaBody: true };
+    return { value: null, viaBody: false };
 }
 
 function sha256Hex(value) {
@@ -107,6 +131,7 @@ function createPwaAuthHandlers(deps = {}) {
             createdAt: now
         });
         setSessionCookies(res, req, accessToken, refreshValue, csrfValue);
+        return { accessToken, refreshToken: refreshValue, csrfToken: csrfValue };
     }
 
     // POST /api/pwa/auth/login — same credential semantics as app login
@@ -175,8 +200,10 @@ function createPwaAuthHandlers(deps = {}) {
             if (migrate) set.passwordHash = authController.hashPassword(plainPassword);
             await UserModel.updateOne({ _id: user._id }, { $set: set });
 
-            await issueSession(res, req, user, crypto.randomUUID());
-            return res.json({ success: true, user: toSafePwaUser(user) });
+            const pair = await issueSession(res, req, user, crypto.randomUUID());
+            const body = { success: true, user: toSafePwaUser(user) };
+            if (wantsBodyTokens(req)) Object.assign(body, pair);
+            return res.json(body);
         } catch (e) {
             return serverError(res, e);
         }
@@ -189,7 +216,8 @@ function createPwaAuthHandlers(deps = {}) {
         if (!db.isConnected()) {
             return res.status(503).json({ success: false, error: 'Database offline. Please try again.' });
         }
-        const presented = parseCookies(req)[REFRESH_COOKIE];
+        const presentedInfo = presentedRefreshToken(req);
+        const presented = presentedInfo.value;
         if (!presented) {
             return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
         }
@@ -247,8 +275,15 @@ function createPwaAuthHandlers(deps = {}) {
                 createdAt: now
             });
             const csrfValue = crypto.randomBytes(32).toString('hex');
-            setSessionCookies(res, req, signAccessToken(user), newValue, csrfValue);
-            return res.json({ success: true, user: toSafePwaUser(user) });
+            const accessToken = signAccessToken(user);
+            setSessionCookies(res, req, accessToken, newValue, csrfValue);
+            const body = { success: true, user: toSafePwaUser(user) };
+            if (wantsBodyTokens(req) || presentedInfo.viaBody) {
+                body.accessToken = accessToken;
+                body.refreshToken = newValue;
+                body.csrfToken = csrfValue;
+            }
+            return res.json(body);
         } catch (e) {
             return serverError(res, e);
         }
@@ -328,7 +363,7 @@ function createPwaAuthHandlers(deps = {}) {
                 }
             } catch (_) { /* fall through to the refresh-cookie path */ }
         }
-        const presented = parseCookies(req)[REFRESH_COOKIE];
+        const presented = presentedRefreshToken(req).value;
         if (presented) {
             try {
                 const row = await RefreshTokenModel.findOne({ tokenHash: sha256Hex(presented) });
@@ -403,7 +438,7 @@ function createPwaAuthHandlers(deps = {}) {
     async function logout(req, res) {
         await db.connect();
         try {
-            const presented = parseCookies(req)[REFRESH_COOKIE];
+            const presented = presentedRefreshToken(req).value;
             if (presented) {
                 await RefreshTokenModel.updateOne(
                     { tokenHash: sha256Hex(presented) },
