@@ -463,7 +463,7 @@ async function authorizeHold(req, res, purpose) {
                     return res.status(413).json({
                         authorized: false,
                         code: 'TOO_LARGE',
-                        error: 'Ye file bohat bari hai (2 GB se zyada).'
+                        error: 'Ye file bohat bari hai (1 GB se zyada). Video ko chhota karke (compress/split) dobara try karein, ya Kamaal Android app use karein.'
                     });
                 }
                 const methodId = canonicalMethodId;

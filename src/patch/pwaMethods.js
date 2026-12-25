@@ -14,9 +14,10 @@
  */
 
 const FREE_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
-// Bari file (2026-12-09): Premium par 930 MB class streaming se
-// chalti hai (frontend skeleton jugar, RAM bounded) — cap 2 GB.
-const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+// Bari file cap (2026-12-25 user order): Premium/Pro max 1 GB,
+// Free 100 MB waisa hi. Frontend guard bhi 1 GB (300 MB-1 GB RAM
+// warning, block nahi).
+const MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024;
 
 // 2026-12-24 user order: Haze-style audio method (Method 5) sab ton
 // TOP + DEFAULT + FREE hai; baaki saare methods (iOS sameet) PREMIUM.

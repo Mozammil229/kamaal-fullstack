@@ -259,9 +259,12 @@ app.get('*', async (req, res, next) => {
     next();
 });
 
-// 404 Handler
+// 404 Handler (2026-12-25 user order: route/API path user ko screen par
+// kabhi nahi dikhna chahiye — asal path sirf server log mein, user ko
+// saada message).
 app.use((req, res) => {
-    res.status(404).json({ success: false, error: `Route '${req.originalUrl}' not found.` });
+    console.warn('404:', req.method, req.originalUrl);
+    res.status(404).json({ success: false, error: 'Ye cheez abhi available nahi hai. Thodi der baad dobara try karein.' });
 });
 
 // Global Error Handler — always generic in every environment (M-P2-17).
