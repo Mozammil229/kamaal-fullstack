@@ -19,5 +19,8 @@ const tiktokRateLimit = rateLimit({
 
 router.get('/tiktok/profile', authenticateUser, tiktokRateLimit, tiktokController.getProfile);
 router.get('/tiktok/video', authenticateUser, tiktokRateLimit, tiktokController.getVideo);
+// Video analyzer (stats + quality, free — credits nahi kat-te): wahi
+// login gate + 30/min rate limit jo oEmbed routes par hai.
+router.get('/tiktok/analyze', authenticateUser, tiktokRateLimit, tiktokController.analyzeVideo);
 
 module.exports = router;

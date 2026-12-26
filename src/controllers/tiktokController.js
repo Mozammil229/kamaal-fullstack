@@ -12,6 +12,7 @@
 // permitted stats source for arbitrary profiles, and none is invented.
 
 const tiktokService = require('../services/tiktokService');
+const tiktokAnalyzeService = require('../services/tiktokAnalyzeService');
 const { setRetryAfter } = require('../utils/retryAfter');
 const { TikTokError } = tiktokService;
 
@@ -98,4 +99,28 @@ async function getVideo(req, res) {
     }
 }
 
-module.exports = { getProfile, getVideo, sendTikTokError };
+// GET /api/tiktok/analyze?url=<video-url>
+// Free check — credits nahi kat-te. Response mein sirf saaf stats/quality
+// fields hain; PlayAddr/download URL kabhi nahi diya jata.
+async function analyzeVideo(req, res) {
+    const username = req.user && req.user.username;
+    if (!username) {
+        return res.status(401).json({ success: false, error: 'Authentication required.', code: 'AUTH_REQUIRED' });
+    }
+    const url = req.query && req.query.url;
+    if (typeof url !== 'string' || !url.trim()) {
+        return res.status(400).json({
+            success: false,
+            error: 'Sahi TikTok video link paste karein.',
+            code: 'INVALID_INPUT'
+        });
+    }
+    try {
+        const { data, cached, fetchedAt } = await tiktokAnalyzeService.analyzeVideo(url);
+        return res.json({ success: true, cached, fetchedAt, ...data });
+    } catch (e) {
+        return sendTikTokError(res, e);
+    }
+}
+
+module.exports = { getProfile, getVideo, analyzeVideo, sendTikTokError };
