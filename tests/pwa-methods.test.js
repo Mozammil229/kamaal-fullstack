@@ -52,6 +52,12 @@ test('canonicalMethodId trims and maps every alias to its internal id', () => {
     // Premium/known/display all resolve through the canonical id.
     assert.equal(isPremiumMethod(' kammal-method-5 '), false); // top/default free (2026-12-24)
     assert.equal(isPremiumMethod('method1'), true);
+    // Method 7 combo (2026-12-26): premium, alias + display resolve.
+    assert.equal(canonicalMethodId('kammal-method-7'), 'patchCombo7');
+    assert.equal(canonicalMethodId('method7'), 'patchCombo7');
+    assert.equal(isPremiumMethod('kammal-method-7'), true);
+    assert.equal(isKnownMethod('method7'), true);
+    assert.equal(methodDisplayName('kammal-method-7'), 'Kammal Method 7');
     assert.equal(isKnownMethod(' method3 '), true);
     assert.equal(isKnownMethod('nope'), false);
     assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5');

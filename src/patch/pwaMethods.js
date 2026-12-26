@@ -28,6 +28,9 @@ const PWA_METHODS = Object.freeze([
     Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3', group: 'standard', premium: true }),
     Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4', group: 'standard', premium: true }),
     Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard', premium: true }),
+    // 2026-12-26 user order: Method 7 combo (mvhd sentinel + real audio
+    // clone + encoder tag) — premium, Method 5 free/default waisa hi.
+    Object.freeze({ id: 'patchCombo7', name: 'Kammal Method 7', group: 'standard', premium: true }),
     Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios', premium: true })
 ]);
 
@@ -49,7 +52,9 @@ const METHOD_ALIASES = Object.freeze({
     'kammal-method-5': 'patchKrypton',
     'method5': 'patchKrypton',
     'kammal-method-6': 'patchLodTikV7',
-    'method6': 'patchLodTikV7'
+    'method6': 'patchLodTikV7',
+    'kammal-method-7': 'patchCombo7',
+    'method7': 'patchCombo7'
 });
 
 /**
