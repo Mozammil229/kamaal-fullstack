@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const patchController = require('../controllers/patchController');
 const { authenticateUser } = require('../middleware/auth');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 
 // PHASE F — per-user hourly throttle for recipe issuance (~10/hr). Best-effort
 // in-memory buckets (same pattern as the login rate limiter); Vercel
@@ -33,7 +34,7 @@ function patchRecipeRateLimit(req, res, next) {
 
 // Identity always comes from the verified JWT (authenticateUser) — never from
 // the body — so one user cannot mint recipes against another's quota.
-router.post('/request', authenticateUser, patchRecipeRateLimit, patchController.requestRecipe);
+router.post('/request', authenticateUser, patchRecipeRateLimit, checkDeviceBan, patchController.requestRecipe);
 router.post('/apply', authenticateUser, patchController.applyRecipe);
 
 module.exports = router;

@@ -16,6 +16,7 @@ const express = require('express');
 const router = express.Router();
 const { rateLimit } = require('../middleware/rateLimit');
 const { requireAdminAuth } = require('../middleware/auth');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 const { authenticateWebUser } = require('../middleware/webAuth');
 const { createWebAuthHandlers } = require('../controllers/webAuthController');
 
@@ -36,8 +37,8 @@ const webLoginUserRateLimit = rateLimit({
 
 const h = createWebAuthHandlers();
 
-router.post('/register', webRegisterRateLimit, h.register);
-router.post('/login', webLoginRateLimit, webLoginUserRateLimit, h.login);
+router.post('/register', webRegisterRateLimit, checkDeviceBan, h.register);
+router.post('/login', webLoginRateLimit, webLoginUserRateLimit, checkDeviceBan, h.login);
 router.get('/me', authenticateWebUser, h.getMe);
 router.get('/admin/users', requireAdminAuth, h.listWebUsers);
 router.patch('/admin/users/:id', requireAdminAuth, h.updateWebUser);

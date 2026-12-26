@@ -197,6 +197,10 @@ app.use('/api/web', webRoutes);
 // ever run (same trap as donut/news/ops/web above).
 const pwaAuthRoutes = require('./routes/pwaAuthRoutes');
 app.use('/api/pwa/auth', pwaAuthRoutes);
+// DEVICE BAN (2026-12-26): POST /api/security/fingerprint (guest bhi) —
+// socialRoutes se pehle, warna blanket authenticateUser 401 karega.
+const securityRoutes = require('./routes/securityRoutes');
+app.use('/api/security', securityRoutes);
 // ---- end 4D PWA auth mount ----------------------------------------------
 // 4F (S-F1) — the unauthenticated /api/register + /api/login aliases MUST
 // live BEFORE the socialRoutes mount: socialRoutes' blanket
@@ -206,10 +210,11 @@ app.use('/api/pwa/auth', pwaAuthRoutes);
 // STAGE B FIX (2026-12-05): the /api/register alias had NO rate limiter —
 // mass account creation via the alias bypassed the 5/min throttle on
 // /api/auth/register. Same limiter instance, same bucket.
-app.post('/api/register', registerRateLimit, authController.register);
+const { checkDeviceBan } = require('./middleware/deviceBan');
+app.post('/api/register', registerRateLimit, checkDeviceBan, authController.register);
 // BH-2 FIX: the /api/login alias gets the same rate limiter as /api/auth/login.
 // STAGE B: + the per-identifier 5/min limiter, same as /api/auth/login.
-app.post('/api/login', loginRateLimit, loginUserRateLimit, authController.login);
+app.post('/api/login', loginRateLimit, loginUserRateLimit, checkDeviceBan, authController.login);
 app.use('/api', socialRoutes);
 // PHASE E — serve uploaded social media (server-randomized filenames only).
 app.use('/uploads', express.static(path.join(__dirname, '..', 'public', 'uploads')));

@@ -9,6 +9,7 @@ const express = require('express');
 const router = express.Router();
 const pwaAuthController = require('../controllers/pwaAuthController');
 const { rateLimit } = require('../middleware/rateLimit');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 
 // Login throttle: 10/min per IP AND 5/min per username (shared in-memory
 // buckets, same pattern as the app login limiter).
@@ -27,7 +28,7 @@ const pwaLoginUserLimit = rateLimit({
     message: 'Too many login attempts for this account. Try again in a minute.'
 });
 
-router.post('/login', pwaLoginIpLimit, pwaLoginUserLimit, pwaAuthController.login);
+router.post('/login', pwaLoginIpLimit, pwaLoginUserLimit, checkDeviceBan, pwaAuthController.login);
 // 4E F-05: refresh had no limiter — a stolen refresh token could be
 // hammered forever. 30/min per IP (shared rateLimit, so 429s carry
 // Retry-After). Legit clients refresh at most once per 15 min.

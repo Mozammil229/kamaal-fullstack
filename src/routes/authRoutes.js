@@ -3,6 +3,7 @@ const router = express.Router();
 const authController = require('../controllers/authController');
 const passwordResetController = require('../controllers/passwordResetController');
 const { authenticateUser } = require('../middleware/auth');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 const { rateLimit } = require('../middleware/rateLimit');
 
 // v91 (BugHunter backend F27): registration was unthrottled — mass account
@@ -55,12 +56,12 @@ const loginUserRateLimit = rateLimit({
     message: 'Too many login attempts for this account. Try again in a minute.'
 });
 
-router.post('/register', registerRateLimit, authController.register);
-router.post('/login', loginRateLimit, loginUserRateLimit, authController.login);
+router.post('/register', registerRateLimit, checkDeviceBan, authController.register);
+router.post('/login', loginRateLimit, loginUserRateLimit, checkDeviceBan, authController.login);
 // ANTIGRAVITY LOGIN (2026-12-02): Google Sign-In — verifies the ID token
 // server-side, find-or-creates by verified email, same session shape as
 // password login. Same per-IP throttle as /login.
-router.post('/google', loginRateLimit, authController.googleLogin);
+router.post('/google', loginRateLimit, checkDeviceBan, authController.googleLogin);
 // GOLDEN-100 G2 (2026-12-05) — WhatsApp OTP password reset throttles.
 // Request: per-IP 20/10min (stops bulk abuse) AND per-phone 3/10min
 // (stops WhatsApp spam against one number — the real guard). Verify:

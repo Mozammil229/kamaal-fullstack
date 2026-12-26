@@ -51,7 +51,12 @@ const EXEMPT_PATHS = new Set([
     // GOLDEN-100 G2 (2026-12-05): pre-login password reset — no session
     // exists yet (the OTP itself is the credential), same class as login.
     'POST /auth/password-reset/request',
-    'POST /auth/password-reset/verify'
+    'POST /auth/password-reset/verify',
+    // DEVICE BAN (2026-12-26): fingerprint koi authenticated action nahi
+    // hai (guest bhi bhejta hai, identity sirf verified token se parhi
+    // jati hai) — stale access cookie par CSRF 403 asal device ko
+    // record hi nahi hone dega, register wali hi class hai.
+    'POST /security/fingerprint'
 ]);
 
 function csrfGuard(req, res, next) {

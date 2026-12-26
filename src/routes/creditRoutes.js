@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const creditController = require('../controllers/creditController');
 const { authenticateUser, optionalAuthenticateUser } = require('../middleware/auth');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 const promoController = require('../controllers/promoController');
 const { rateLimit } = require('../middleware/rateLimit');
 
@@ -35,7 +36,7 @@ router.get('/credits', authenticateUser, creditController.getCredits);
 const transferRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many transfers. Try again in a minute.' });
 router.post('/credits/transfer', authenticateUser, transferRateLimit, creditController.transferCredits);
 router.post(['/deduct', '/credits/deduct'], authenticateUser, deductRateLimit, creditController.deductCredit);
-router.post('/authorize-patch', authenticateUser, authorizeRateLimit, creditController.authorizePatch);
+router.post('/authorize-patch', authenticateUser, authorizeRateLimit, checkDeviceBan, creditController.authorizePatch);
 // P-1 (D-12b, server confirm): flips a minted authorization used:false ->
 // true AND deducts 1 credit (P-1b commit step). Idempotent: a repeat
 // confirm is 200 alreadyConfirmed, never a second deduction.

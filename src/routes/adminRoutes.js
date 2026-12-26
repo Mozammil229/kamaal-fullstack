@@ -85,6 +85,12 @@ router.post('/config/update', adminController.updateConfig);
 // ADMIN ECONOMY OVERVIEWS (2026-12-05): referral + transfer visibility.
 router.get('/referral/overview', adminController.getReferralOverview);
 router.get('/transfers/overview', adminController.getTransfersOverview);
+// DEVICE BAN (2026-12-26): device list + ban/unban (admin auth upar
+// router.use(requireAdminAuth) se lazmi hai).
+const deviceBanController = require('../controllers/deviceBanController');
+router.get('/devices', deviceBanController.listDevices);
+router.post('/devices/:hash/ban', deviceBanController.banDevice);
+router.post('/devices/:hash/unban', deviceBanController.unbanDevice);
 router.get('/crash-reports', crashReportController.listCrashReports);
 router.delete('/crash-reports/:id', crashReportController.deleteCrashReport);
 router.delete('/crash-reports', crashReportController.clearCrashReports);

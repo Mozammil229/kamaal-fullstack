@@ -240,6 +240,7 @@
             <button onclick="switchTab('dashboardTab')" id="btnDashboardTab" class="nav-item active"><i class="fa-solid fa-gauge-high"></i> Dashboard</button>
             <div class="nav-group">Manage</div>
             <button onclick="switchTab('usersTab')" id="btnUsersTab" class="nav-item"><i class="fa-solid fa-users-gear"></i> Users &amp; Credits</button>
+            <button onclick="switchTab('devicesTab')" id="btnDevicesTab" class="nav-item"><i class="fa-solid fa-mobile-screen-button"></i> Devices</button>
             <button onclick="switchTab('paymentsTab')" id="btnPaymentsTab" class="nav-item"><i class="fa-solid fa-receipt"></i> Payment Proofs</button>
             <button onclick="switchTab('keysTab')" id="btnKeysTab" class="nav-item"><i class="fa-solid fa-key"></i> VIP Vouchers</button>
             <button onclick="switchTab('apiKeysTab')" id="btnApiKeysTab" class="nav-item"><i class="fa-solid fa-plug-circle-bolt"></i> API Keys</button>
@@ -1088,6 +1089,37 @@
 
             <div id="crashReportsList" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="col-span-full p-8 text-center text-gray-500 glass-card rounded-2xl">Loading crash reports...</div>
+            </div>
+        </div>
+
+        <!-- DEVICES TAB: device ban / unban -->
+        <div id="devicesTab" class="hidden space-y-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-white">Devices</h2>
+                    <p class="text-xs text-gray-400">Jo phone yahan ban hoga, wo app nahi chala sakega — chahe naya account bana le.</p>
+                </div>
+                <button onclick="loadDevices()" class="glass-card hover:bg-gray-800 px-3 py-1.5 rounded-xl text-xs text-gray-300 font-bold transition">
+                    <i class="fa-solid fa-rotate mr-1"></i> Refresh
+                </button>
+            </div>
+            <div class="glass-card rounded-2xl overflow-hidden border border-gray-800/80">
+                <div class="overflow-x-auto custom-scroll">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr class="border-b border-gray-800 bg-gray-950/40">
+                                <th class="p-3.5">Device</th>
+                                <th class="p-3.5">Username(s)</th>
+                                <th class="p-3.5">Aakhri dafa aya</th>
+                                <th class="p-3.5">Haalat</th>
+                                <th class="p-3.5 text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="devicesTableBody" class="divide-y divide-gray-800/60 font-medium">
+                            <tr><td colspan="5" class="p-6 text-center text-gray-500">Loading devices...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
             </div>
@@ -2002,7 +2034,8 @@
             broadcastTab: ['Notifications', 'Broadcast and direct messages'],
             chatsTab: ['Chats', '1-to-1 user conversations'],
             remoteTab: ['App Control', 'Maintenance, versions, features, economy'],
-            crashReportsTab: ['Crash Reports', 'One-tap reports from user phones']
+            crashReportsTab: ['Crash Reports', 'One-tap reports from user phones'],
+            devicesTab: ['Devices', 'Device ban / unban']
         };
 
         function switchTab(tabId) {
@@ -2032,6 +2065,7 @@
             if (tabId === 'apiKeysTab') loadApiKeys();
             if (tabId === 'remoteTab') { loadRemoteConfig(); fetchEconomyOverviews(); }
             if (tabId === 'crashReportsTab') loadCrashReports();
+            if (tabId === 'devicesTab') loadDevices();
         }
 
         function toggleSidebarMobile() {
@@ -3198,6 +3232,78 @@
                 } else {
                     alert(data.error || 'Clear failed');
                 }
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        // ---- Devices (device ban / unban) ----
+        async function loadDevices() {
+            const body = document.getElementById('devicesTableBody');
+            if (!body) return;
+            body.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-gray-500">Loading devices...</td></tr>';
+            try {
+                const res = await fetch('/api/admin/devices', { headers: getAuthHeaders() });
+                if (res.status === 401) { logoutAdmin(); return; }
+                const data = await res.json();
+                const devices = Array.isArray(data) ? data : (data.devices || data.data || []);
+                if (!devices.length) {
+                    body.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-gray-500">Abhi koi device nahi aya.</td></tr>';
+                    return;
+                }
+                body.innerHTML = devices.map(d => {
+                    const hash = String(d.deviceHash || '');
+                    const shortHash = hash.length > 12 ? hash.slice(0, 12) + '…' : hash;
+                    const usernames = Array.isArray(d.usernames) && d.usernames.length
+                        ? d.usernames.map(u => '@' + escapeHtml(u)).join(', ') : '—';
+                    const lastSeen = d.lastSeen ? new Date(d.lastSeen).toLocaleString() : '—';
+                    const haalat = d.banned
+                        ? '<span class="badge badge-red">Ban hai</span>' + (d.banReason ? '<div class="text-[10px] text-gray-500 mt-1">' + escapeHtml(d.banReason) + '</div>' : '')
+                        : '<span class="badge badge-green">Theek hai</span>';
+                    const action = d.banned
+                        ? `<button onclick="unbanDevice(${q(hash)})" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold transition">Unban</button>`
+                        : `<button onclick="banDevice(${q(hash)})" class="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-red-300 border border-red-500/40 text-[11px] font-bold transition">Ban</button>`;
+                    return `<tr>
+                        <td class="p-3.5 font-mono text-white" title="${escapeHtml(hash)}">${escapeHtml(shortHash) || '—'}</td>
+                        <td class="p-3.5 text-gray-300">${usernames}</td>
+                        <td class="p-3.5 text-gray-400">${escapeHtml(lastSeen)}</td>
+                        <td class="p-3.5">${haalat}</td>
+                        <td class="p-3.5 text-right">${action}</td>
+                    </tr>`;
+                }).join('');
+            } catch (e) {
+                body.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-rose-400">Error: ' + escapeHtml(e.message) + '</td></tr>';
+            }
+        }
+
+        async function banDevice(hash) {
+            const reason = prompt('Ban ki wajah likhen (user ko yahi wajah nazar ayegi):');
+            if (reason === null) return;
+            try {
+                const res = await fetch('/api/admin/devices/' + encodeURIComponent(hash) + '/ban', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ reason: reason.trim() })
+                });
+                const data = await res.json();
+                if (data.success) loadDevices();
+                else alert(data.error || 'Ban nahi ho saka.');
+            } catch (e) {
+                alert(e.message);
+            }
+        }
+
+        async function unbanDevice(hash) {
+            if (!(await adminConfirm('Is device ka ban khatam kar den?', 'Unban'))) return;
+            try {
+                const res = await fetch('/api/admin/devices/' + encodeURIComponent(hash) + '/unban', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({})
+                });
+                const data = await res.json();
+                if (data.success) loadDevices();
+                else alert(data.error || 'Unban nahi ho saka.');
             } catch (e) {
                 alert(e.message);
             }
