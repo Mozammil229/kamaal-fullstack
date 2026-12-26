@@ -68,17 +68,19 @@ describe('PWA bearer backup session (Safari ITP)', () => {
         assert.ok(ref.json.refreshToken);
         assert.notEqual(ref.json.refreshToken, login.json.refreshToken);
 
-        // Old refresh token reuse -> 401 and family revoked.
+        // GRACE WINDOW (2026-12-26 race fix): immediate old-token reuse
+        // (second tab) gets a fresh token, family NOT revoked.
         const reuse = await call('POST', '/api/pwa/auth/refresh', {
             headers: { 'X-Kamaal-Refresh-Token': login.json.refreshToken },
             body: { tokenMode: 'bearer' }
         });
-        assert.equal(reuse.status, 401);
+        assert.equal(reuse.status, 200, 'grace window mints fresh token');
+        assert.ok(reuse.json.refreshToken);
         const afterReuse = await call('POST', '/api/pwa/auth/refresh', {
             headers: { 'X-Kamaal-Refresh-Token': ref.json.refreshToken },
             body: { tokenMode: 'bearer' }
         });
-        assert.equal(afterReuse.status, 401, 'family revoked after reuse');
+        assert.equal(afterReuse.status, 200, 'family alive after grace reuse');
     });
 
     it('bearer mutating POST with session cookie riding along skips CSRF (no 403)', async () => {

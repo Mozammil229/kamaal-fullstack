@@ -149,7 +149,7 @@ describe('PWA login', () => {
 // --- refresh / rotation / reuse ----------------------------------------------
 
 describe('PWA refresh rotation', () => {
-    it('rotates: new refresh cookie differs, old refresh -> 401', async () => {
+    it('rotates: new refresh cookie differs, old refresh grace -> 200', async () => {
         const { jar, res } = await pwaLogin('pwauser2');
         assert.equal(res.status, 200);
         const oldRefresh = jar.kamaal_refresh;
@@ -169,13 +169,14 @@ describe('PWA refresh rotation', () => {
         });
         assert.equal(asAccess.status, 401);
 
-        // The old refresh token is dead.
+        // GRACE WINDOW (2026-12-26): immediate old-token reuse (second
+        // tab) mints fresh instead of revoking the family.
         const stale = { kamaal_refresh: oldRefresh };
-        const dead = await call('POST', '/api/pwa/auth/refresh', { jar: stale });
-        assert.equal(dead.status, 401);
+        const grace = await call('POST', '/api/pwa/auth/refresh', { jar: stale });
+        assert.equal(grace.status, 200);
     });
 
-    it('reuse after rotation revokes the WHOLE family (new token stops working too)', async () => {
+    it('immediate reuse in grace window keeps family alive (2026-12-26)', async () => {
         const { jar, res } = await pwaLogin('pwauser3');
         assert.equal(res.status, 200);
         const firstRefresh = jar.kamaal_refresh;
@@ -185,13 +186,13 @@ describe('PWA refresh rotation', () => {
         const secondRefresh = jar.kamaal_refresh;
         assert.notEqual(secondRefresh, firstRefresh);
 
-        // Replay the already-rotated token: reuse detected -> 401.
+        // Replay within 30s grace: fresh token, family alive. (Reuse
+        // older than grace revoking the family is covered in
+        // pwa-refresh-race.test.js.)
         const replay = await call('POST', '/api/pwa/auth/refresh', { jar: { kamaal_refresh: firstRefresh } });
-        assert.equal(replay.status, 401);
-
-        // The whole family is revoked: the NEW token is dead too.
-        const newDead = await call('POST', '/api/pwa/auth/refresh', { jar: { kamaal_refresh: secondRefresh } });
-        assert.equal(newDead.status, 401);
+        assert.equal(replay.status, 200);
+        const stillAlive = await call('POST', '/api/pwa/auth/refresh', { jar: { kamaal_refresh: secondRefresh } });
+        assert.equal(stillAlive.status, 200);
     });
 
     it('missing / unknown refresh cookie -> 401', async () => {

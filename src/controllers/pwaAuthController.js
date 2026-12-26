@@ -227,9 +227,30 @@ function createPwaAuthHandlers(deps = {}) {
             if (!row || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) {
                 return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
             }
-            // REUSE DETECTED: this token was already rotated away. Revoke
-            // the WHOLE family — the token was likely stolen.
+            // REUSE DETECTED: this token was already rotated away.
+            // GRACE WINDOW (2026-12-26 race fix): two tabs of the SAME
+            // session refreshing together both present the old token; the
+            // loser used to revoke the whole family and log the real user
+            // out. If the rotation happened within the grace window and
+            // the successor is still live, mint a fresh token in the same
+            // family instead of revoking. Older reuse still revokes all.
             if (row.revokedAt || row.replacedByHash) {
+                const graceMs = 30 * 1000;
+                const rotatedAt = row.revokedAt ? new Date(row.revokedAt).getTime() : 0;
+                if (row.replacedByHash && rotatedAt && Date.now() - rotatedAt <= graceMs) {
+                    const successor = await RefreshTokenModel.findOne({ tokenHash: row.replacedByHash });
+                    const successorLive = successor && !successor.revokedAt && !successor.replacedByHash
+                        && !(successor.expiresAt && new Date(successor.expiresAt).getTime() <= Date.now());
+                    if (successorLive) {
+                        const user = await UserModel.findById(row.userId);
+                        if (user && user.status !== 'banned') {
+                            const pair = await issueSession(res, req, user, row.familyId);
+                            const body = { success: true, user: toSafePwaUser(user) };
+                            if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
+                            return res.json(body);
+                        }
+                    }
+                }
                 const now = new Date();
                 await RefreshTokenModel.updateMany(
                     { familyId: row.familyId },
@@ -259,6 +280,17 @@ function createPwaAuthHandlers(deps = {}) {
                 { new: true }
             );
             if (!claimed) {
+                // Concurrent presenter lost the atomic claim — same grace
+                // window as above: if the winner rotated just now, mint a
+                // fresh token in the family instead of revoking it.
+                const fresh = await RefreshTokenModel.findOne({ tokenHash: oldHash });
+                const rotatedAt = fresh && fresh.revokedAt ? new Date(fresh.revokedAt).getTime() : 0;
+                if (fresh && fresh.replacedByHash && rotatedAt && Date.now() - rotatedAt <= 30 * 1000) {
+                    const pair = await issueSession(res, req, user, row.familyId);
+                    const body = { success: true, user: toSafePwaUser(user) };
+                    if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
+                    return res.json(body);
+                }
                 await RefreshTokenModel.updateMany(
                     { familyId: row.familyId },
                     { $set: { revokedAt: new Date() } }

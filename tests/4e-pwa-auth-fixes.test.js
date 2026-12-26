@@ -183,9 +183,10 @@ describe('F-04 atomic refresh rotation', () => {
             stubs.stubRefreshToken.findOneAndUpdate = origFindOneAndUpdate;
             stubs.stubRefreshToken.updateOne = origUpdateOne;
         }
-        // The rotated-away token is now reuse: presenting the OLD value 401s.
+        // GRACE WINDOW (2026-12-26): immediate old-value reuse (second
+        // tab) mints a fresh token instead of revoking the family.
         const reuse = await call('POST', '/api/pwa/auth/refresh', { jar: { kamaal_refresh: oldRefresh } });
-        assert.equal(reuse.status, 401);
+        assert.equal(reuse.status, 200);
     });
 });
 
