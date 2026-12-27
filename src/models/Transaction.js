@@ -6,7 +6,10 @@ const TransactionSchema = new mongoose.Schema({
         type: String,
         // Union (merge 2026-12-16): deploy promo/transfer types +
         // v148 usage_refund (recipe-issue failure refund).
-        enum: ['admin_grant', 'admin_deduct', 'voucher_redeem', 'payment_approval', 'usage_deduct', 'usage_refund', 'referral_bonus', 'transfer_out', 'transfer_in', 'promo_daily_claim', 'promo_expire'],
+        // VIDVIP Phase 4 (2026-12-27): 'vidvip_export' = Vidvip export
+        // commit (paid: creditsChange -1; trial-free: creditsChange 0),
+        // so admin/ledger can tell Vidvip exports from Kamaal patches.
+        enum: ['admin_grant', 'admin_deduct', 'voucher_redeem', 'payment_approval', 'usage_deduct', 'usage_refund', 'referral_bonus', 'transfer_out', 'transfer_in', 'promo_daily_claim', 'promo_expire', 'vidvip_export'],
         default: 'admin_grant'
     },
     creditsChange: { type: Number, required: true },

@@ -54,6 +54,19 @@ const liveReleaseRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 
 router.post('/live/authorize-call', authenticateUser, liveAuthorizeRateLimit, creditController.authorizeLiveCall);
 router.post('/live/confirm-call', authenticateUser, liveConfirmRateLimit, creditController.confirmLiveCall);
 router.post('/live/release-call', authenticateUser, liveReleaseRateLimit, creditController.releaseLiveCall);
+// VIDVIP Phase 4 (2026-12-27): shared Kamaal account/credits. Membership
+// preview + export hold/commit/release (purpose 'vidvip_export').
+// Authorize par device-ban check authorize-patch jaisa lazmi hai;
+// confirm/release par nahi (beech export ban lagay to pehle se
+// authorized export ka commit na rukay — purana rawaiya barqarar).
+const vidvipMembershipRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many requests. Try again in a minute.' });
+const vidvipAuthorizeRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many export authorizations. Try again in a minute.' });
+const vidvipConfirmRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many export confirmations. Try again in a minute.' });
+const vidvipReleaseRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many export releases. Try again in a minute.' });
+router.get('/vidvip/membership', authenticateUser, vidvipMembershipRateLimit, creditController.getVidvipMembership);
+router.post('/vidvip/authorize-export', authenticateUser, vidvipAuthorizeRateLimit, checkDeviceBan, creditController.authorizeVidvipExport);
+router.post('/vidvip/confirm-export', authenticateUser, vidvipConfirmRateLimit, creditController.confirmVidvipExport);
+router.post('/vidvip/release-export', authenticateUser, vidvipReleaseRateLimit, creditController.releaseVidvipExport);
 router.post('/redeem', authenticateUser, redeemRateLimit, creditController.redeemKey);
 router.post('/payment/submit-proof', authenticateUser, proofRateLimit, creditController.submitPaymentProof);
 // 2026-12-25 bug fix: PWA Wallet Payments tab isi route ko call karta hai;

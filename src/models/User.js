@@ -17,7 +17,7 @@ const UserSchema = new mongoose.Schema({
     // (pre-hijack) — googleLogin answers 409 for those instead.
     googleLinked: { type: Boolean, default: false },
     // ADMIN WEB-USERS FIX (2026-12-04): which client created the account
-    // ('web' | 'android' | 'ios'), from the x-kamaal-client header at
+    // ('web' | 'android' | 'ios' | 'vidvip'), from the x-kamaal-client header at
     // register time. '' = unknown (all pre-existing rows + clients that
     // don't send the header). Display/filter marker only — never auth.
     registeredVia: { type: String, default: '' },
@@ -87,9 +87,20 @@ const UserSchema = new mongoose.Schema({
         youtube: { type: String, default: '' },
         bio: { type: String, default: '' }
     },
+    // VIDVIP Phase 4 (2026-12-27): one-time trial — 2 free watermark-free
+    // Vidvip exports per account, ever (user faisla; the 3-day Pro trial
+    // plan is superseded). vidvipTrialUsed only ever increments atomically
+    // at confirm-export, capped at 2 in the update filter. Legacy rows
+    // without the field read as 0. vidvipTrialClaimTags holds the stable
+    // per-token claim tags already counted, so a crashed/repeated trial
+    // confirm can never count the same export twice.
+    vidvipTrialUsed: { type: Number, default: 0 },
+    vidvipTrialClaimTags: { type: [String], default: [] },
     stats: {
         videosPatched: { type: Number, default: 0 },
         videosEnhanced4K: { type: Number, default: 0 },
+        // VIDVIP Phase 4: Vidvip exports counted apart from Kamaal patches.
+        vidvipExports: { type: Number, default: 0 },
         totalBandwidthBytes: { type: Number, default: 0 }
     },
     lastActiveAt: { type: Date, default: Date.now },

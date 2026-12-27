@@ -2473,10 +2473,10 @@
                     container.innerHTML = data.transactions.map(t => `
                         <div class="p-3 bg-gray-900 rounded-xl border border-gray-800 flex items-center justify-between">
                             <div>
-                                <span class="font-bold text-white">${escapeHtml(t.description || t.type || '')}</span>
+                                <span class="font-bold text-white">${escapeHtml(t.description || t.type || '')}</span>${t.type === 'vidvip_export' ? ' <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">VIDVIP</span>' : ''}
                                 <span class="text-[10px] text-gray-400 block">${escapeHtml(new Date(t.createdAt).toLocaleString())} • Admin: ${escapeHtml(t.adminUser || 'Master')}</span>
                             </div>
-                            <span class="px-2.5 py-1 rounded-lg font-mono text-xs font-bold ${t.creditsChange > 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
+                            <span class="px-2.5 py-1 rounded-lg font-mono text-xs font-bold ${t.creditsChange >= 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
                                 ${t.creditsChange > 0 ? '+' : ''}${Number(t.creditsChange || 0)} (Bal: ${Number(t.newBalance || 0)})
                             </span>
                         </div>

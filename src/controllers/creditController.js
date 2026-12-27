@@ -57,6 +57,74 @@ async function getCredits(req, res) {
     }
 }
 
+// =====================================================================
+// VIDVIP Phase 4 (2026-12-27) — shared Kamaal account/credits.
+// User faislay: Free = 1 credit + watermark; Pro = 1 credit, saaf;
+// Trial = sirf aik bar 2 FREE watermark-free videos (credit nahi
+// katega) — 3-din wala trial plan superseded, premium/trial gates
+// (effectivePremium/isProActive) bilkul nahi badle. isPro hamesha
+// dono existing gates ka AND hai. Watermark policy sirf server
+// entitlement se banti hai; client jo bheje us par bharosa nahi.
+// =====================================================================
+const VIDVIP_TRIAL_FREE_LIMIT = 2;
+const VIDVIP_TAG = 'Vidvip';
+const VIDVIP_EXPORT_CREDIT_COST = 1;
+
+function vidvipTrialUsedCount(user) {
+    const n = Number(user && user.vidvipTrialUsed);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function vidvipTrialFreeRemaining(user) {
+    return Math.max(0, VIDVIP_TRIAL_FREE_LIMIT - vidvipTrialUsedCount(user));
+}
+
+function vidvipIsPro(user) {
+    return effectivePremium(user) && isProActive(user);
+}
+
+// GET /api/vidvip/membership (Bearer) — aik hi sach Home/Profile ke
+// liye: balance + holds + plan + watermark policy preview + trial.
+// Asal faisla authorize wala snapshot hai; ye sirf preview hai, lekin
+// dono aik hi functions se bante hain taake jawab kabhi alag na ho.
+async function getVidvipMembership(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
+    }
+    const username = req.user?.username;
+    if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+    try {
+        const user = await User.findOne({ username });
+        if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
+        if (user.status === 'banned') return res.status(403).json({ success: false, error: 'Account banned.' });
+
+        const held = await countLiveHolds(username);
+        const isPro = vidvipIsPro(user);
+        const trialFreeRemaining = vidvipTrialFreeRemaining(user);
+        return res.json({
+            success: true,
+            username: user.username,
+            credits: user.credits,
+            creditsHeld: held,
+            creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held),
+            plan: user.proPlan,
+            planLabel: premiumLabel(user),
+            isPro,
+            // Trial bacha ho to agla export watermark-free hai; Pro
+            // hamesha saaf. watermarkRequired = !isPro && !trialFree.
+            watermarkRequired: !isPro && trialFreeRemaining === 0,
+            trialFreeRemaining,
+            exportCreditCost: VIDVIP_EXPORT_CREDIT_COST,
+            tag: VIDVIP_TAG,
+            serverNow: new Date().toISOString()
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 // Deduct Credit (Concurrency-Safe)
 async function deductCredit(req, res) {
     await connectToDatabase();
@@ -316,7 +384,16 @@ const HOLD_LOCK_WAIT_MS = 25;
 
 async function countLiveHolds(username) {
     const PatchAuthorization = require('../models/PatchAuthorization');
-    return PatchAuthorization.countDocuments({ username, used: false, expiresAt: { $gt: new Date() } });
+    const now = new Date();
+    const total = await PatchAuthorization.countDocuments({ username, used: false, expiresAt: { $gt: now } });
+    // VIDVIP Phase 4: trial-free export rows hold NO credit, so they
+    // must not shrink the available balance or block a patch/live
+    // authorize. Subtracted (not $ne-filtered) so legacy rows without
+    // the trialFree field still count exactly as before.
+    const trialFreeLive = await PatchAuthorization.countDocuments({
+        username, used: false, expiresAt: { $gt: now }, trialFree: true
+    });
+    return Math.max(0, total - trialFreeLive);
 }
 
 function sleepMs(ms) {
@@ -371,13 +448,17 @@ function authTagFor(authToken, claimAt) {
     return crypto.createHash('sha256').update(`${authToken}:${stamp}`).digest('hex').slice(0, 16);
 }
 
-// Shared authorize for patch + live-call holds (purpose-scoped rows,
-// one shared mutex + hold count, so the last credit can only ever be
-// held once across both). Deducts NOTHING. Idempotent per requestId:
-// the check runs INSIDE the lock, so parallel retries with the same
-// requestId return the same hold instead of racing the unique index.
+// Shared authorize for patch + live-call + vidvip-export holds
+// (purpose-scoped rows, one shared mutex + hold count, so the last
+// credit can only ever be held once across all). Deducts NOTHING.
+// Idempotent per requestId: the check runs INSIDE the lock, so
+// parallel retries with the same requestId return the same hold
+// instead of racing the unique index. VIDVIP trial-free holds are
+// the one exception to the credit hold: no credit is reserved, the
+// row only reserves a trial slot (confirm counts it, max 2 ever).
 async function authorizeHold(req, res, purpose) {
     const isLive = purpose === 'live_call';
+    const isVidvip = purpose === 'vidvip_export';
     await connectToDatabase();
     if (!isDbConnected()) {
         return res.status(503).json({ authorized: false, error: 'Database offline. Authorization requires authoritative database connection.' });
@@ -418,7 +499,7 @@ async function authorizeHold(req, res, purpose) {
             // blocked patch costs nothing. Credit still deducts on both
             // free and Pro patches at confirm time (unchanged rule).
             let canonicalMethodId = '';
-            if (!isLive) {
+            if (purpose === 'patch') {
                 const { fileSizeVerdict, methodDisplayName, isKnownMethod, canonicalMethodId: toCanonicalMethodId } = require('../patch/pwaMethods');
                 const rawMethodId = typeof req.body?.methodId === 'string' ? req.body.methodId.trim() : '';
                 // Trim + alias -> internal id ONCE; premium/disabled
@@ -492,6 +573,99 @@ async function authorizeHold(req, res, purpose) {
                 }
             }
 
+            // VIDVIP: fileSizeBytes optional hai (koi size gate faisla
+            // nahi hua — invent nahi karna), lekin bheja jaye to sahi
+            // number ho; snapshot par audit ke liye save hota hai.
+            let vidvipFileSizeBytes = 0;
+            if (isVidvip && req.body?.fileSizeBytes !== undefined && req.body?.fileSizeBytes !== null) {
+                const declaredSize = Number(req.body.fileSizeBytes);
+                if (!Number.isFinite(declaredSize) || declaredSize < 0) {
+                    return res.status(400).json({ success: false, authorized: false, error: 'fileSizeBytes must be a valid number.' });
+                }
+                vidvipFileSizeBytes = Math.floor(declaredSize);
+            }
+
+            // Authorize jawab aik jagah se: patch/live shape bilkul
+            // waisa hi, vidvip shape contract ke mutabiq exact.
+            const authorizeResponse = async (row, credits, creditsAvailable, creditsHeld, extra = {}) => {
+                if (isVidvip) {
+                    return res.json({
+                        success: true,
+                        authorized: true,
+                        authToken: row.token,
+                        watermarkRequired: row.watermarkRequired === true,
+                        trialFree: row.trialFree === true,
+                        trialFreeRemaining: vidvipTrialFreeRemaining(user),
+                        credits,
+                        creditsAvailable,
+                        tag: VIDVIP_TAG,
+                        ...extra
+                    });
+                }
+                return res.json({
+                    success: true,
+                    authorized: true,
+                    ...(isLive ? { purpose: 'live_call' } : {}),
+                    authToken: row.token,
+                    credits,
+                    creditsRemaining: credits,
+                    ...(creditsHeld !== undefined ? { creditsHeld } : {}),
+                    ...(creditsAvailable !== undefined ? { creditsAvailable } : {}),
+                    isPro: premium,
+                    ...extra
+                });
+            };
+
+            // Hold row mint + jawab. Callers MUST `return await` this
+            // (aur authorizeResponse ko bhi): baghair await ke finally
+            // wala releaseHoldLock mint se pehle chal jata hai aur
+            // parallel authorizes aik hi credit par sab jeet jate hain
+            // (CCF-2 regression, 2026-12-27). Unique (username, requestId)
+            // backstop: same-requestId row lock ke bahar land ho jaye
+            // to wahi wapas karo (purpose exact match par), 500 kabhi
+            // nahi; doosray purpose ki row 409 hai.
+            const mintAndRespond = async ({ trialFree, watermarkRequired, credits, creditsAvailable, creditsHeld }) => {
+                const authToken = crypto.randomBytes(24).toString('base64url');
+                let row;
+                try {
+                    row = await PatchAuthorization.create({
+                        token: authToken,
+                        username: target,
+                        requestId,
+                        method: isLive ? 'live_call' : '',
+                        methodId: purpose === 'patch' ? canonicalMethodId : '',
+                        purpose,
+                        watermarkRequired: isVidvip ? watermarkRequired : false,
+                        trialFree: isVidvip ? trialFree : false,
+                        fileSizeBytes: isVidvip ? vidvipFileSizeBytes : 0,
+                        used: false,
+                        paidAt: null,
+                        commitClaimAt: null,
+                        expiresAt: new Date(Date.now() + HOLD_TTL_MS)
+                    });
+                } catch (authErr) {
+                    if (authErr && authErr.code === 11000 && requestId) {
+                        const existing = await PatchAuthorization.findOne({
+                            username: target, requestId, used: false, expiresAt: { $gt: new Date() }
+                        });
+                        if (existing) {
+                            if ((existing.purpose || 'patch') !== purpose) {
+                                return res.status(409).json({ success: false, authorized: false, error: 'requestId already used for another authorization.' });
+                            }
+                            const held = await countLiveHolds(target);
+                            return authorizeResponse(
+                                existing, user.credits,
+                                Math.max(0, (Number(user.credits) || 0) - held),
+                                undefined, { idempotent: true }
+                            );
+                        }
+                    }
+                    console.error('[authorize] auth record failed, no credit moved:', authErr.message);
+                    return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
+                }
+                return authorizeResponse(row || { token: authToken, trialFree, watermarkRequired }, credits, creditsAvailable, creditsHeld);
+            };
+
             // Idempotent per requestId (v148, inside the mutex): parallel
             // retries return the SAME hold; a requestId minted for the
             // other purpose is a 409, never a cross-purpose token.
@@ -500,16 +674,42 @@ async function authorizeHold(req, res, purpose) {
                     username: target, requestId, used: false, expiresAt: { $gt: new Date() }
                 });
                 if (existing) {
-                    const existingIsLive = existing.purpose === 'live_call';
-                    if (existingIsLive !== isLive) {
+                    // Exact purpose match (legacy missing purpose =
+                    // 'patch'): vidvip requestId patch/live se, aur
+                    // ulta, kabhi wapas nahi milta — 409.
+                    if ((existing.purpose || 'patch') !== purpose) {
                         return res.status(409).json({ success: false, authorized: false, error: 'requestId already used for another authorization.' });
                     }
-                    return res.json({
-                        success: true, authorized: true,
-                        ...(isLive ? { purpose: 'live_call' } : {}),
-                        authToken: existing.token,
-                        credits: user.credits, creditsRemaining: user.credits, isPro: premium,
-                        idempotent: true
+                    const held = await countLiveHolds(target);
+                    return await authorizeResponse(
+                        existing, user.credits,
+                        Math.max(0, (Number(user.credits) || 0) - held),
+                        undefined, { idempotent: true }
+                    );
+                }
+            }
+
+            // VIDVIP trial: Free user ke paas trial bacha ho to export
+            // FREE hai — credit hold bilkul nahi rokega (available < 1
+            // par bhi authorize hoga), watermark bhi nahi. Pro trial
+            // consume nahi karta (Pro 1 credit saaf deta hai, trial
+            // baad ke liye bacha rehta hai). Slot reservation: live
+            // trial holds bhi ginay jate hain taake parallel authorizes
+            // 2 se zyada free export mint na kar dein; slot na mile to
+            // aam credit+watermark rasta lagta hai. Confirm par count
+            // atomic +1 hota hai (max 2), authorize par nahi.
+            if (isVidvip && !premium && vidvipTrialFreeRemaining(user) > 0) {
+                const liveTrialHolds = await PatchAuthorization.countDocuments({
+                    username: target, purpose: 'vidvip_export', trialFree: true,
+                    used: false, expiresAt: { $gt: new Date() }
+                });
+                if (vidvipTrialUsedCount(user) + liveTrialHolds < VIDVIP_TRIAL_FREE_LIMIT) {
+                    const held = await countLiveHolds(target);
+                    return await mintAndRespond({
+                        trialFree: true,
+                        watermarkRequired: false,
+                        credits: user.credits,
+                        creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held)
                     });
                 }
             }
@@ -562,50 +762,14 @@ async function authorizeHold(req, res, purpose) {
             // We own the sequence + mutex: mint the 10-minute
             // authorization row. No credit moves here — the hold IS
             // this row. A mint failure costs the user nothing.
-            const authToken = crypto.randomBytes(24).toString('base64url');
-            try {
-                await PatchAuthorization.create({
-                    token: authToken,
-                    username: target,
-                    requestId,
-                    method: isLive ? 'live_call' : '',
-                    methodId: !isLive ? canonicalMethodId : '',
-                    purpose: isLive ? 'live_call' : 'patch',
-                    used: false,
-                    paidAt: null,
-                    commitClaimAt: null,
-                    expiresAt: new Date(Date.now() + HOLD_TTL_MS)
-                });
-            } catch (authErr) {
-                // Unique (username, requestId) backstop: a same-requestId
-                // row landed outside the lock — return it, never 500.
-                if (authErr && authErr.code === 11000 && requestId) {
-                    const existing = await PatchAuthorization.findOne({
-                        username: target, requestId, used: false, expiresAt: { $gt: new Date() }
-                    });
-                    if (existing) {
-                        return res.json({
-                            success: true, authorized: true,
-                            ...(isLive ? { purpose: 'live_call' } : {}),
-                            authToken: existing.token,
-                            credits: user.credits, creditsRemaining: user.credits, isPro: premium,
-                            idempotent: true
-                        });
-                    }
-                }
-                console.error('[authorize] auth record failed, no credit moved:', authErr.message);
-                return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
-            }
-            return res.json({
-                success: true,
-                authorized: true,
-                ...(isLive ? { purpose: 'live_call' } : {}),
-                authToken,
+            // VIDVIP paid export snapshot: watermarkRequired =
+            // !isPro && !trialFree (trialFree yahan false hai).
+            return await mintAndRespond({
+                trialFree: false,
+                watermarkRequired: isVidvip ? !premium : false,
                 credits: lockedUser.credits,
-                creditsRemaining: lockedUser.credits,
-                creditsHeld: heldNow + 1,
                 creditsAvailable: availableNow - 1,
-                isPro: premium
+                creditsHeld: heldNow + 1
             });
         } finally {
             await releaseHoldLock(target, lock.lockId);
@@ -619,6 +783,14 @@ async function authorizeHold(req, res, purpose) {
 // 402 when the AVAILABLE balance (credits minus live holds) is < 1.
 async function authorizePatch(req, res) {
     return authorizeHold(req, res, 'patch');
+}
+
+// POST /api/vidvip/authorize-export — trial bacha ho to FREE hold
+// (credit nahi rukta, watermark nahi); warna 1 credit hold, Free par
+// watermarkRequired snapshot true, Pro par saaf. available < 1 par
+// (trial ke baghair) 402.
+async function authorizeVidvipExport(req, res) {
+    return authorizeHold(req, res, 'vidvip_export');
 }
 
 // P-1b (D-12c, HOLD MODEL — server confirm is the COMMIT step) +
@@ -640,18 +812,24 @@ const COMMIT_CLAIM_STALE_MS = 30 * 1000;
 async function commitHold(username, authToken, purpose) {
     const PatchAuthorization = require('../models/PatchAuthorization');
     const isLive = purpose === 'live_call';
-    const purposeMatches = (row) => isLive
-        ? row.purpose === 'live_call'
-        : row.purpose !== 'live_call';
-    const description = isLive
-        ? 'Credit deducted for live_call (confirm-live-call commit)'
-        : 'Credit deducted for video_patch (confirm-patch commit)';
+    const isVidvip = purpose === 'vidvip_export';
+    // Exact purpose match har jagah (VIDVIP Phase 4): vidvip token
+    // confirm-patch/live se commit nahi hoga aur ulta bhi nahi.
+    // Legacy rows jinka purpose missing hai wo 'patch' gini jati hain.
+    const purposeMatches = (row) => (row.purpose || 'patch') === purpose;
+    const description = isVidvip
+        ? 'Credit deducted for vidvip_export (confirm-export commit)'
+        : isLive
+            ? 'Credit deducted for live_call (confirm-live-call commit)'
+            : 'Credit deducted for video_patch (confirm-patch commit)';
 
     async function deductAndMarkPaid(claimAt) {
         const { user: updatedUser } = await modifyCredits({
             username,
             amount: -1,
-            type: 'usage_deduct',
+            // Ledger/stats pehchan: vidvip export apni type se dikhe,
+            // Kamaal patch/live waisay hi usage_deduct.
+            type: isVidvip ? 'vidvip_export' : 'usage_deduct',
             description,
             authTag: authTagFor(authToken, claimAt),
             adminUser: 'System'
@@ -682,6 +860,72 @@ async function commitHold(username, authToken, purpose) {
         }
     }
 
+    // VIDVIP trial-free commit: credit NAHI katega, sirf trial count
+    // atomic +1 (max 2). Aik hi atomic User update mein teen guard:
+    // count < 2 (ya legacy missing field), is token ka stable claim
+    // tag pehle se counted na ho ($ne array par), aur $addToSet tag
+    // usi update mein — crash/repeat par wahi export dobara count
+    // nahi hota. Ledger row creditsChange 0 ke saath vidvip pehchan
+    // ke liye hai (admin transactions mein dikhega).
+    async function commitTrialFree() {
+        const crypto = require('crypto');
+        const claimTag = crypto.createHash('sha256').update(`vidvip-trial:${authToken}`).digest('hex').slice(0, 16);
+        const updatedUser = await User.findOneAndUpdate(
+            {
+                username,
+                $or: [
+                    { vidvipTrialUsed: { $lt: VIDVIP_TRIAL_FREE_LIMIT } },
+                    { vidvipTrialUsed: { $exists: false } }
+                ],
+                vidvipTrialClaimTags: { $ne: claimTag }
+            },
+            {
+                $inc: { vidvipTrialUsed: 1, 'stats.vidvipExports': 1 },
+                $addToSet: { vidvipTrialClaimTags: claimTag }
+            },
+            { new: true }
+        );
+        if (!updatedUser) {
+            // Ya to ye export pehle hi count ho chuka hai (crash ke
+            // baad recovery — idempotent already), ya trial asal mein
+            // khatam hai (authorize slot reservation ke baad ye sirf
+            // manual DB tabdeeli se ho sakta hai).
+            const fresh = await User.findOne({ username });
+            const tags = fresh && Array.isArray(fresh.vidvipTrialClaimTags) ? fresh.vidvipTrialClaimTags : [];
+            if (fresh && tags.includes(claimTag)) {
+                return { outcome: 'already', user: fresh };
+            }
+            return { outcome: 'trial-exhausted', user: fresh || null };
+        }
+        try {
+            await Transaction.create({
+                username,
+                type: 'vidvip_export',
+                creditsChange: 0,
+                newBalance: updatedUser.credits,
+                plan: updatedUser.proPlan || '',
+                planExpiry: updatedUser.planExpiry || '',
+                description: 'Vidvip trial free export (confirm-export, no credit deducted)',
+                authTag: claimTag,
+                adminUser: 'System'
+            });
+        } catch (txErr) {
+            // Count land ho gaya; ledger best-effort hai (paid path
+            // jaisa) — claim tag User par hai, double count nahi hoga.
+            console.error('[confirm] vidvip trial ledger row failed:', txErr.message);
+        }
+        try {
+            await PatchAuthorization.findOneAndUpdate(
+                { token: authToken, username, used: true },
+                { $set: { paidAt: new Date() } },
+                { new: true }
+            );
+        } catch (markErr) {
+            console.error('[confirm] vidvip trial paidAt mark failed (recovery via claim tag):', markErr.message);
+        }
+        return { outcome: 'trial', user: updatedUser };
+    }
+
     const flipClaimAt = new Date();
     const flipped = await PatchAuthorization.findOneAndUpdate(
         { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
@@ -692,6 +936,13 @@ async function commitHold(username, authToken, purpose) {
         if (!purposeMatches(flipped)) {
             await rollbackFlip();
             return { outcome: 'notfound' };
+        }
+        if (isVidvip && flipped.trialFree === true) {
+            const trialResult = await commitTrialFree();
+            if (trialResult.outcome === 'trial-exhausted') {
+                await rollbackFlip();
+            }
+            return trialResult;
         }
         try {
             const updatedUser = await deductAndMarkPaid(flipClaimAt);
@@ -725,6 +976,24 @@ async function commitHold(username, authToken, purpose) {
             { new: true }
         );
         if (!claimed) return { outcome: 'inflight' };
+        if (isVidvip && row.trialFree === true) {
+            // Trial recovery: claim tag stable hai, count pehle land
+            // ho chuka ho to commitTrialFree 'already' deta hai —
+            // dobara +1 kabhi nahi.
+            const trialResult = await commitTrialFree();
+            if (trialResult.outcome === 'trial-exhausted') {
+                await rollbackFlip();
+            } else if (trialResult.outcome === 'already') {
+                try {
+                    await PatchAuthorization.findOneAndUpdate(
+                        { token: authToken, username, used: true },
+                        { $set: { paidAt: new Date() } },
+                        { new: true }
+                    );
+                } catch (_) { /* agli recovery phir koshish karegi */ }
+            }
+            return trialResult;
+        }
         // Did the original deduct land before the crash? Ledger proof.
         const priorTx = await Transaction.findOne({ username, authTag: authTagFor(authToken, row.commitClaimAt) });
         if (priorTx) {
@@ -752,7 +1021,9 @@ async function commitHold(username, authToken, purpose) {
 
 async function confirmHold(req, res, purpose) {
     const isLive = purpose === 'live_call';
-    const label = isLive ? 'Live call authorization' : 'Patch authorization';
+    const isVidvip = purpose === 'vidvip_export';
+    const label = isVidvip ? 'Vidvip export authorization'
+        : isLive ? 'Live call authorization' : 'Patch authorization';
     await connectToDatabase();
     if (!isDbConnected()) {
         return res.status(503).json({ success: false, confirmed: false, error: 'Database offline. Confirmation requires authoritative database connection.' });
@@ -764,13 +1035,25 @@ async function confirmHold(req, res, purpose) {
 
     try {
         const result = await commitHold(username, authToken, purpose);
-        if (result.outcome === 'paid') {
-            if (!isLive) {
+        if (result.outcome === 'paid' || result.outcome === 'trial') {
+            if (result.outcome === 'paid' && !isLive) {
                 try {
-                    await User.updateOne({ username }, { $inc: { 'stats.videosPatched': 1 } });
+                    // Stats pehchan alag: vidvip export videosPatched
+                    // mein nahi gina jayega. (Trial stats commitTrialFree
+                    // ke atomic update mein pehle hi +1 ho chuka hai.)
+                    const statField = isVidvip ? 'stats.vidvipExports' : 'stats.videosPatched';
+                    await User.updateOne({ username }, { $inc: { [statField]: 1 } });
                 } catch (_) { /* stats are non-critical */ }
             }
             const updatedUser = result.user;
+            if (isVidvip) {
+                return res.json({
+                    success: true, confirmed: true,
+                    credits: updatedUser.credits,
+                    creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username)),
+                    trialFreeRemaining: vidvipTrialFreeRemaining(updatedUser)
+                });
+            }
             return res.json({
                 success: true, confirmed: true,
                 ...(isLive ? { purpose: 'live_call' } : {}),
@@ -779,7 +1062,22 @@ async function confirmHold(req, res, purpose) {
             });
         }
         if (result.outcome === 'already') {
+            if (isVidvip) {
+                // Dobara confirm idempotent hai — katauti/count dobara
+                // nahi, lekin jawab mein taza balance + trial bacha
+                // hua hissa lazmi mile.
+                const fresh = result.user || await User.findOne({ username });
+                return res.json({
+                    success: true, confirmed: true, alreadyConfirmed: true,
+                    credits: fresh ? fresh.credits : 0,
+                    creditsAvailable: Math.max(0, (fresh ? fresh.credits : 0) - await countLiveHolds(username)),
+                    trialFreeRemaining: vidvipTrialFreeRemaining(fresh)
+                });
+            }
             return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
+        }
+        if (result.outcome === 'trial-exhausted') {
+            return res.status(409).json({ success: false, confirmed: false, error: 'Vidvip trial free exports are already used.' });
         }
         if (result.outcome === 'inflight') {
             return res.status(409).json({ success: false, confirmed: false, error: 'Confirmation is already in progress. Please retry in a few seconds.' });
@@ -803,6 +1101,12 @@ async function confirmPatch(req, res) {
     return confirmHold(req, res, 'patch');
 }
 
+// POST /api/vidvip/confirm-export — paid hold par 1 credit katega,
+// trialFree hold par credit nahi, sirf trial count atomic +1.
+async function confirmVidvipExport(req, res) {
+    return confirmHold(req, res, 'vidvip_export');
+}
+
 // P-1b (D-12c, HOLD MODEL) — POST /api/release-patch: release the hold
 // for a live unused token (patch cancelled / abandoned by the client).
 // The row is deleted atomically (guarded on used:false + unexpired), so
@@ -813,7 +1117,16 @@ async function confirmPatch(req, res) {
 // unknown/wrong-user -> 404, already-confirmed (used) -> 409 (the credit
 // was deducted — release cannot refund it), expired row still present
 // -> 410 (in production the TTL usually deletes it first -> 404).
-async function releasePatch(req, res) {
+async function releaseHold(req, res, purpose) {
+    const isLive = purpose === 'live_call';
+    const isVidvip = purpose === 'vidvip_export';
+    const label = isVidvip ? 'Vidvip export authorization'
+        : isLive ? 'Live call authorization' : 'Patch authorization';
+    const confirmedMessage = isVidvip
+        ? 'Vidvip export already confirmed and cannot be released.'
+        : isLive
+            ? 'Live call already confirmed — the credit was deducted and cannot be released.'
+            : 'Patch already confirmed — the credit was deducted and cannot be released.';
     await connectToDatabase();
     if (!isDbConnected()) {
         return res.status(503).json({ success: false, released: false, error: 'Database offline. Release requires authoritative database connection.' });
@@ -827,44 +1140,66 @@ async function releasePatch(req, res) {
 
     try {
         const PatchAuthorization = require('../models/PatchAuthorization');
-        // D1 (2026-12-03): purpose guard — a live-call hold is released
-        // only through release-live-call. Read first (the delete below
+        // Exact purpose guard (VIDVIP Phase 4): har hold sirf apnay
+        // purpose walay release se free hota hai — vidvip token
+        // release-patch/live se, aur ulta, 404 parhta hai. Legacy
+        // missing purpose = 'patch'. Read first (the delete below
         // stays atomic on used:false, so a racing confirm still wins
         // and the state read reports 409 exactly as before).
         const existing = await PatchAuthorization.findOne({ token: authToken, username });
-        if (existing && existing.purpose === 'live_call') {
-            return res.status(404).json({ success: false, released: false, error: 'Patch authorization not found.' });
+        if (existing && (existing.purpose || 'patch') !== purpose) {
+            return res.status(404).json({ success: false, released: false, error: `${label} not found.` });
         }
         // Atomic delete: only a live (unused + unexpired) row is released.
-        // Credits CRITICAL fix (2026-12-16): method:'' is REQUIRED — once
-        // a recipe has been issued against this hold (confirm mode sets
-        // method), release must NOT free it: recipe -> patch -> release
-        // was a free patch with the credit instantly reusable. A refused
-        // release leaves the hold to confirm (paid) or expiry (failed
-        // patch still costs no credit, it just frees at expiry).
-        const released = await PatchAuthorization.findOneAndDelete(
-            { token: authToken, username, used: false, method: '', expiresAt: { $gt: new Date() } }
-        );
+        // Credits CRITICAL fix (2026-12-16): method:'' is REQUIRED for
+        // patch — once a recipe has been issued against this hold
+        // (confirm mode sets method), release must NOT free it: recipe
+        // -> patch -> release was a free patch with the credit
+        // instantly reusable. Vidvip rows always carry method:'' so
+        // the same guard is harmless there; live rows carry
+        // method:'live_call' and keep their unguarded delete. A
+        // refused release leaves the hold to confirm (paid) or expiry
+        // (failed patch/export still costs nothing, it just frees at
+        // expiry; trial count bhi nahi barhta).
+        const deleteFilter = { token: authToken, username, used: false, expiresAt: { $gt: new Date() } };
+        if (!isLive) deleteFilter.method = '';
+        const released = await PatchAuthorization.findOneAndDelete(deleteFilter);
         if (released) {
+            if (isVidvip) {
+                return res.json({ success: true, released: true });
+            }
             const user = await User.findOne({ username });
             return res.json({
                 success: true,
                 released: true,
+                ...(isLive ? { purpose: 'live_call' } : {}),
                 credits: user ? user.credits : undefined,
                 creditsHeld: await countLiveHolds(username)
             });
         }
         const row = await PatchAuthorization.findOne({ token: authToken, username });
-        if (!row) return res.status(404).json({ success: false, released: false, error: 'Patch authorization not found.' });
-        if (row.used) return res.status(409).json({ success: false, released: false, error: 'Patch already confirmed — the credit was deducted and cannot be released.' });
-        if (row.method) return res.status(409).json({ success: false, released: false, error: 'Recipe already issued for this authorization — confirm the patch or let the hold expire.' });
-        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
-            return res.status(410).json({ success: false, released: false, error: 'Patch authorization expired — the hold already released.' });
+        if (!row || (row.purpose || 'patch') !== purpose) {
+            return res.status(404).json({ success: false, released: false, error: `${label} not found.` });
         }
-        return res.status(500).json({ success: false, released: false, error: 'Could not release patch authorization. Please try again.' });
+        if (row.used) return res.status(409).json({ success: false, released: false, error: confirmedMessage });
+        if (row.method && !isLive) return res.status(409).json({ success: false, released: false, error: 'Recipe already issued for this authorization — confirm the patch or let the hold expire.' });
+        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
+            return res.status(410).json({ success: false, released: false, error: `${label} expired — the hold already released.` });
+        }
+        return res.status(500).json({ success: false, released: false, error: `Could not release ${label.toLowerCase()}. Please try again.` });
     } catch (e) {
         return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, released: false });
     }
+}
+
+async function releasePatch(req, res) {
+    return releaseHold(req, res, 'patch');
+}
+
+// POST /api/vidvip/release-export — hold free, kuch nahi kata:
+// na credit, na trial count.
+async function releaseVidvipExport(req, res) {
+    return releaseHold(req, res, 'vidvip_export');
 }
 
 // =====================================================================
@@ -905,46 +1240,7 @@ async function confirmLiveCall(req, res) {
 // is 409 (the credit was deducted and cannot be released). A
 // patch-purpose token reads as 404.
 async function releaseLiveCall(req, res) {
-    await connectToDatabase();
-    if (!isDbConnected()) {
-        return res.status(503).json({ success: false, released: false, error: 'Database offline. Release requires authoritative database connection.' });
-    }
-    const username = req.user?.username;
-    if (!username) return res.status(401).json({ success: false, released: false, error: 'Authentication required.' });
-
-    const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
-    if (!authToken) return res.status(400).json({ success: false, released: false, error: 'authToken is required.' });
-
-    try {
-        const PatchAuthorization = require('../models/PatchAuthorization');
-        // Purpose guard (read first; the delete stays atomic below).
-        const existing = await PatchAuthorization.findOne({ token: authToken, username });
-        if (existing && existing.purpose !== 'live_call') {
-            return res.status(404).json({ success: false, released: false, error: 'Live call authorization not found.' });
-        }
-        const released = await PatchAuthorization.findOneAndDelete(
-            { token: authToken, username, used: false, expiresAt: { $gt: new Date() } }
-        );
-        if (released) {
-            const user = await User.findOne({ username });
-            return res.json({
-                success: true,
-                released: true,
-                purpose: 'live_call',
-                credits: user ? user.credits : undefined,
-                creditsHeld: await countLiveHolds(username)
-            });
-        }
-        const row = await PatchAuthorization.findOne({ token: authToken, username });
-        if (!row || row.purpose !== 'live_call') return res.status(404).json({ success: false, released: false, error: 'Live call authorization not found.' });
-        if (row.used) return res.status(409).json({ success: false, released: false, error: 'Live call already confirmed — the credit was deducted and cannot be released.' });
-        if (row.expiresAt && new Date(row.expiresAt) <= new Date()) {
-            return res.status(410).json({ success: false, released: false, error: 'Live call authorization expired — the hold already released.' });
-        }
-        return res.status(500).json({ success: false, released: false, error: 'Could not release live call authorization. Please try again.' });
-    } catch (e) {
-        return serverError(res, e, 500, 'Something went wrong. Please try again.', { success: false, released: false });
-    }
+    return releaseHold(req, res, 'live_call');
 }
 
 // Redeem Voucher Key
@@ -1360,6 +1656,11 @@ module.exports = {
     authorizePatch,
     confirmPatch,
     releasePatch,
+    // VIDVIP Phase 4 (2026-12-27): shared account/credits export flow.
+    getVidvipMembership,
+    authorizeVidvipExport,
+    confirmVidvipExport,
+    releaseVidvipExport,
     // D1 (2026-12-03): server Live call credits (1 per call, hold model).
     authorizeLiveCall,
     confirmLiveCall,

@@ -97,6 +97,15 @@ async function requestRecipe(req, res) {
     }
 
     try {
+        // VIDVIP Phase 4 cross-purpose guard: recipe sirf patch-purpose
+        // hold par milti hai (legacy missing purpose = 'patch'). Vidvip
+        // export / live-call token yahan patch authorization nahi hai —
+        // purpose kabhi badalta nahi, is liye read-first check mehfooz
+        // hai; asal claim neeche atomic hi rehta hai.
+        const purposeRow = await PatchAuthorization.findOne({ token: authToken.trim(), username });
+        if (purposeRow && (purposeRow.purpose || 'patch') !== 'patch') {
+            return res.status(400).json({ success: false, error: 'Patch authorization missing, already used, or expired. Call /api/authorize-patch first.' });
+        }
         const user = await User.findOne({ username });
         if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
         if (user.status === 'banned') return res.status(403).json({ success: false, error: 'Account banned.' });

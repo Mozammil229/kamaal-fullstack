@@ -29,7 +29,7 @@ function dummyPasswordCompare(password) {
 // account, from the x-kamaal-client header. Allowlist only; anything else
 // (including a missing header — every current client) records ''. Pure
 // display/filter marker for the admin panel; never used for auth.
-const REGISTERED_VIA_VALUES = ['web', 'android', 'ios'];
+const REGISTERED_VIA_VALUES = ['web', 'android', 'ios', 'vidvip'];
 function registeredViaFromReq(req) {
     const raw = String((req && req.headers && req.headers['x-kamaal-client']) || '').trim().toLowerCase();
     return REGISTERED_VIA_VALUES.includes(raw) ? raw : '';

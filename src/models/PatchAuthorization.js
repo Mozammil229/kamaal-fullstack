@@ -27,7 +27,18 @@ const patchAuthorizationSchema = new mongoose.Schema({
     // credit can never be held twice, whatever it is held for. Confirm /
     // release are purpose-scoped so a live-call token can never be
     // committed through the patch endpoints (or vice versa).
+    // VIDVIP Phase 4 (2026-12-27): third purpose 'vidvip_export' — same
+    // collection, same shared credit hold count, exact purpose guards.
     purpose: { type: String, default: 'patch', index: true },
+    // VIDVIP Phase 4 policy snapshot, frozen at authorize time: the
+    // export's watermark/trial terms never change mid-export even if
+    // the plan changes before confirm. trialFree rows hold NO credit
+    // (countLiveHolds excludes them); confirm increments the user's
+    // vidvipTrialUsed instead of deducting. Defaults keep patch/live
+    // rows exactly as before.
+    watermarkRequired: { type: Boolean, default: false },
+    trialFree: { type: Boolean, default: false },
+    fileSizeBytes: { type: Number, default: 0 },
     // v147 F2: idempotent hold key (client UUID per patch attempt).
     requestId: { type: String, default: null },
     used: { type: Boolean, default: false, index: true },

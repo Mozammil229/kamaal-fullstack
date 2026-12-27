@@ -111,8 +111,12 @@ async function chat(req, res) {
         // and its confirm 402'd after the patch ran (free patch). Count
         // live holds and pass the atomic holdGuard (ledgerService).
         const PatchAuthorization = require('../models/PatchAuthorization');
-        const held = await PatchAuthorization.countDocuments(
+        const heldTotal = await PatchAuthorization.countDocuments(
             { username: dbUser.username, used: false, expiresAt: { $gt: new Date() } });
+        // VIDVIP Phase 4: trial-free export rows hold no credit.
+        const heldTrialFree = await PatchAuthorization.countDocuments(
+            { username: dbUser.username, used: false, expiresAt: { $gt: new Date() }, trialFree: true });
+        const held = Math.max(0, heldTotal - heldTrialFree);
         if ((dbUser.credits || 0) - held < CREDIT_PRICE) {
             return res.status(402).json({
                 success: false,
