@@ -93,3 +93,12 @@ test('quality darjay: 720p -> 1080p -> 4K -> 4K+ Ultra (2 credits, premium)', ()
     }
     assert.equal(isPremiumMethod('kammal-method-7'), true);
 });
+
+test('Method 8 Free Fast (bina encode): sab se neeche, free, 1 credit', () => {
+    assert.equal(canonicalMethodId('kammal-method-8'), 'patchNoEncode');
+    assert.equal(canonicalMethodId('method8'), 'patchNoEncode');
+    assert.equal(isPremiumMethod('kammal-method-8'), false);
+    assert.equal(methodCreditCost('kammal-method-8'), 1);
+    assert.equal(PWA_METHODS[PWA_METHODS.length - 1].id, 'patchNoEncode');
+    assert.equal(PWA_METHODS[0].id, 'patchKrypton', 'Method 5 free top/default waisa hi');
+});

@@ -230,3 +230,16 @@ test('Q28-HOLD-BLOCKS: 2 credits, top hold blocks second authorize', async () =>
     const second = await post('/api/authorize-patch', 'q28-block', { methodId: 'kammal-method-5', fileSizeBytes: 1024, requestId: 'q28-block-2' });
     assert.equal(second.status, 402, second.body);
 });
+
+test('M8-FREE: free user Method 8 authorize hold 1, confirm deducts exactly 1', async () => {
+    const u = ensureUser('m8-free', 3);
+    u.isPro = false; u.proPlan = 'free';
+    const r = await post('/api/authorize-patch', 'm8-free', { methodId: 'kammal-method-8', fileSizeBytes: 1024, requestId: 'm8-free-1' });
+    assert.equal(r.status, 200, r.body);
+    assert.equal(r.json.creditCost, 1);
+    assert.equal(r.json.creditsHeld, 1);
+    const c = await post('/api/confirm-patch', 'm8-free', { authToken: r.json.authToken });
+    assert.equal(c.status, 200, c.body);
+    const b = await balance('m8-free');
+    assert.equal(b.credits, 2, 'Method 8 deducts exactly 1');
+});

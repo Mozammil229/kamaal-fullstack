@@ -31,7 +31,11 @@ const PWA_METHODS = Object.freeze([
     // 2026-12-26 user order: Method 7 combo (mvhd sentinel + real audio
     // clone + encoder tag) — premium, Method 5 free/default waisa hi.
     Object.freeze({ id: 'patchCombo7', name: 'Kammal Method 7 · 4K+ Ultra Dolby Vision', group: 'standard', premium: true, quality: '4K+ Ultra Dolby Vision', creditCost: 2 }),
-    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1 · 4K', group: 'ios', premium: true, quality: '4K', creditCost: 1 })
+    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1 · 4K', group: 'ios', premium: true, quality: '4K', creditCost: 1 }),
+    // 2026-12-28 user order: bina-encode audio chaal (bk19 sabit
+    // 11.41 Mbps) sab se neeche Free darjay mein; Method 5 free bhi
+    // waisa hi. Encode nahi hota, sirf audio-tail chaal + tag.
+    Object.freeze({ id: 'patchNoEncode', name: 'Kammal Method 8 · Free Fast', group: 'standard', quality: 'Original Quality', creditCost: 1 })
 ]);
 
 const KNOWN_IDS = new Set(PWA_METHODS.map((m) => m.id));
@@ -54,7 +58,9 @@ const METHOD_ALIASES = Object.freeze({
     'kammal-method-6': 'patchLodTikV7',
     'method6': 'patchLodTikV7',
     'kammal-method-7': 'patchCombo7',
-    'method7': 'patchCombo7'
+    'method7': 'patchCombo7',
+    'kammal-method-8': 'patchNoEncode',
+    'method8': 'patchNoEncode'
 });
 
 /**
