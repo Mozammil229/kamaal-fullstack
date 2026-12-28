@@ -22,16 +22,16 @@ const MAX_FILE_BYTES = 1 * 1024 * 1024 * 1024;
 // 2026-12-24 user order: Haze-style audio method (Method 5) sab ton
 // TOP + DEFAULT + FREE hai; baaki saare methods (iOS sameet) PREMIUM.
 const PWA_METHODS = Object.freeze([
-    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5', group: 'standard' }),
-    Object.freeze({ id: 'patchWtmUnknownDuration', name: 'Kammal Method 1', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchEditingEnhancerFps', name: 'Kammal Method 2', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6', group: 'standard', premium: true }),
+    Object.freeze({ id: 'patchKrypton', name: 'Kammal Method 5 · 720p', group: 'standard', quality: '720p', creditCost: 1 }),
+    Object.freeze({ id: 'patchWtmUnknownDuration', name: 'Kammal Method 1 · 1080p', group: 'standard', premium: true, quality: '1080p', creditCost: 1 }),
+    Object.freeze({ id: 'patchEditingEnhancerFps', name: 'Kammal Method 2 · 1080p', group: 'standard', premium: true, quality: '1080p', creditCost: 1 }),
+    Object.freeze({ id: 'patchCompressbaseRepaired', name: 'Kammal Method 3 · 4K', group: 'standard', premium: true, quality: '4K', creditCost: 1 }),
+    Object.freeze({ id: 'patchEnhanced', name: 'Kammal Method 4 · 4K', group: 'standard', premium: true, quality: '4K', creditCost: 1 }),
+    Object.freeze({ id: 'patchLodTikV7', name: 'Kammal Method 6 · 4K', group: 'standard', premium: true, quality: '4K', creditCost: 1 }),
     // 2026-12-26 user order: Method 7 combo (mvhd sentinel + real audio
     // clone + encoder tag) — premium, Method 5 free/default waisa hi.
-    Object.freeze({ id: 'patchCombo7', name: 'Kammal Method 7', group: 'standard', premium: true }),
-    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1', group: 'ios', premium: true })
+    Object.freeze({ id: 'patchCombo7', name: 'Kammal Method 7 · 4K+ Ultra Dolby Vision', group: 'standard', premium: true, quality: '4K+ Ultra Dolby Vision', creditCost: 2 }),
+    Object.freeze({ id: 'patchZeroMethod', name: 'Kammal iOS Method 1 · 4K', group: 'ios', premium: true, quality: '4K', creditCost: 1 })
 ]);
 
 const KNOWN_IDS = new Set(PWA_METHODS.map((m) => m.id));
@@ -92,6 +92,18 @@ function isKnownMethod(id) {
     return canonicalMethodId(id) !== null;
 }
 
+// Quality darjay (2026-12-28 user order): 720p -> 1080p -> 4K ->
+// 4K+ Ultra Dolby Vision (sab se upar, Premium, 2 credits, Trial se
+// nahi — premium gate upar wala hi hai). Baqi sab 1 credit.
+function methodCreditCost(id) {
+    const found = PWA_METHODS.find((m) => m.id === canonicalMethodId(id));
+    return found && Number(found.creditCost) > 0 ? Number(found.creditCost) : 1;
+}
+function methodQuality(id) {
+    const found = PWA_METHODS.find((m) => m.id === canonicalMethodId(id));
+    return found ? (found.quality || '') : '';
+}
+
 function methodDisplayName(id) {
     const found = PWA_METHODS.find((m) => m.id === canonicalMethodId(id));
     return found ? found.name : 'Kammal Method';
@@ -139,6 +151,8 @@ module.exports = {
     MAX_FILE_BYTES,
     PWA_METHODS,
     methodDisplayName,
+    methodCreditCost,
+    methodQuality,
     canonicalMethodId,
     isPremiumMethod,
     isKnownMethod,

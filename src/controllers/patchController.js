@@ -203,7 +203,7 @@ async function requestRecipe(req, res) {
             try {
                 await modifyCredits({
                     username,
-                    amount: -1,
+                    amount: -Math.max(1, Number(authRecord.creditCost) || 1),
                     type: 'usage_deduct',
                     description: 'Credit deducted for video_patch (request-recipe commit)',
                     authTag,

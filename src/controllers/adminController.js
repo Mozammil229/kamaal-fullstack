@@ -866,7 +866,8 @@ async function getAdminConfig(req, res) {
             // go ONLY to the authenticated admin (never the public
             // config, never baked into the public admin.html).
             patchMethodCatalog: PWA_METHODS.map((m) => ({
-                id: m.id, name: m.name, premium: !!m.premium
+                id: m.id, name: m.name, premium: !!m.premium,
+                quality: m.quality || '', creditCost: m.creditCost || 1
             })),
             onlineTool: conf?.onlineTool || {},
             whatsappTemplates: conf?.whatsappTemplates || {},

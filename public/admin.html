@@ -2827,7 +2827,7 @@
             box.innerHTML = catalog.map((m) => `
                             <label class="flex items-center space-x-2.5 p-2.5 bg-gray-900/90 rounded-xl border border-gray-800 cursor-pointer">
                                 <input type="checkbox" class="patch-method-toggle w-4 h-4 accent-emerald-500" data-method-id="${escapeHtml(m.id)}" ${disabled.has(m.id) ? '' : 'checked'}>
-                                <span>${escapeHtml(m.name)}${m.premium ? ' (Premium)' : ''}</span>
+                                <span>${escapeHtml(m.name)}${m.premium ? ' (Premium)' : ''} · ${escapeHtml(m.quality || '')} · ${m.creditCost || 1} credit${(m.creditCost || 1) > 1 ? 's' : ''}</span>
                             </label>`).join('');
         }
         document.getElementById('patchMethodsForm').addEventListener('submit', async (e) => {

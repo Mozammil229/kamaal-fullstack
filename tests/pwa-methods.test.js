@@ -15,17 +15,19 @@ const {
     isPremiumMethod,
     isKnownMethod,
     fileSizeVerdict,
-    normalizePatchMethods
+    normalizePatchMethods,
+    methodCreditCost,
+    methodQuality
 } = require('../src/patch/pwaMethods');
 
 const MB = 1024 * 1024;
 
 test('every method display name is Kammal Method N / Kammal iOS Method N', () => {
     for (const m of PWA_METHODS) {
-        assert.match(m.name, /^Kammal (iOS )?Method \d+$/);
+        assert.match(m.name, /^Kammal (iOS )?Method \d+ · /);
     }
-    assert.equal(methodDisplayName('patchKrypton'), 'Kammal Method 5');
-    assert.equal(methodDisplayName('patchZeroMethod'), 'Kammal iOS Method 1');
+    assert.equal(methodDisplayName('patchKrypton'), 'Kammal Method 5 · 720p');
+    assert.equal(methodDisplayName('patchZeroMethod'), 'Kammal iOS Method 1 · 4K');
     assert.equal(methodDisplayName('unknown'), 'Kammal Method');
 });
 
@@ -57,10 +59,10 @@ test('canonicalMethodId trims and maps every alias to its internal id', () => {
     assert.equal(canonicalMethodId('method7'), 'patchCombo7');
     assert.equal(isPremiumMethod('kammal-method-7'), true);
     assert.equal(isKnownMethod('method7'), true);
-    assert.equal(methodDisplayName('kammal-method-7'), 'Kammal Method 7');
+    assert.equal(methodDisplayName('kammal-method-7'), 'Kammal Method 7 · 4K+ Ultra Dolby Vision');
     assert.equal(isKnownMethod(' method3 '), true);
     assert.equal(isKnownMethod('nope'), false);
-    assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5');
+    assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5 · 720p');
 });
 
 test('admin method control validation', () => {
@@ -73,4 +75,21 @@ test('admin method control validation', () => {
     assert.ok(normalizePatchMethods({ defaultId: 'bogus' }).error);
     assert.ok(normalizePatchMethods(null).error);
     assert.deepEqual(normalizePatchMethods({}).value, { disabledIds: [], defaultId: null });
+});
+
+test('quality darjay: 720p -> 1080p -> 4K -> 4K+ Ultra (2 credits, premium)', () => {
+    assert.equal(methodQuality('kammal-method-5'), '720p');
+    assert.equal(methodQuality('kammal-method-1'), '1080p');
+    assert.equal(methodQuality('kammal-method-2'), '1080p');
+    assert.equal(methodQuality('kammal-method-3'), '4K');
+    assert.equal(methodQuality('kammal-method-4'), '4K');
+    assert.equal(methodQuality('kammal-method-6'), '4K');
+    assert.equal(methodQuality('kammal-ios-method-1'), '4K');
+    assert.equal(methodQuality('kammal-method-7'), '4K+ Ultra Dolby Vision');
+    assert.equal(methodCreditCost('kammal-method-7'), 2);
+    assert.equal(methodCreditCost(' patchCombo7 '), 2);
+    for (const id of ['kammal-method-5','kammal-method-1','kammal-method-2','kammal-method-3','kammal-method-4','kammal-method-6','kammal-ios-method-1','pro','unknown','']) {
+        assert.equal(methodCreditCost(id), 1, id);
+    }
+    assert.equal(isPremiumMethod('kammal-method-7'), true);
 });

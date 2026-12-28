@@ -39,6 +39,10 @@ const patchAuthorizationSchema = new mongoose.Schema({
     watermarkRequired: { type: Boolean, default: false },
     trialFree: { type: Boolean, default: false },
     fileSizeBytes: { type: Number, default: 0 },
+    // Quality darjay (2026-12-28): hold kitne credits reserve karta
+    // hai — top 4K+ Ultra method 2, baqi sab 1. Legacy rows mein field
+    // nahi, readers 1 samajhte hain.
+    creditCost: { type: Number, default: 1 },
     // v147 F2: idempotent hold key (client UUID per patch attempt).
     requestId: { type: String, default: null },
     used: { type: Boolean, default: false, index: true },

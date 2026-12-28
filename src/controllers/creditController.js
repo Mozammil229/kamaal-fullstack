@@ -393,7 +393,12 @@ async function countLiveHolds(username) {
     const trialFreeLive = await PatchAuthorization.countDocuments({
         username, used: false, expiresAt: { $gt: now }, trialFree: true
     });
-    return Math.max(0, total - trialFreeLive);
+    // Quality darjay (2026-12-28): top 4K+ Ultra hold 2 credits
+    // reserve karta hai — row 1 hai, lekin held credits 2 ginay jayen.
+    const twoCreditLive = await PatchAuthorization.countDocuments({
+        username, used: false, expiresAt: { $gt: now }, creditCost: 2
+    });
+    return Math.max(0, total - trialFreeLive + twoCreditLive);
 }
 
 function sleepMs(ms) {
@@ -499,6 +504,9 @@ async function authorizeHold(req, res, purpose) {
             // blocked patch costs nothing. Credit still deducts on both
             // free and Pro patches at confirm time (unchanged rule).
             let canonicalMethodId = '';
+            // Quality darjay: top method 2 credits, baqi 1 (live/vidvip 1).
+            let creditCost = 1;
+            let qualityTier = '';
             if (purpose === 'patch') {
                 const { fileSizeVerdict, methodDisplayName, isKnownMethod, canonicalMethodId: toCanonicalMethodId } = require('../patch/pwaMethods');
                 const rawMethodId = typeof req.body?.methodId === 'string' ? req.body.methodId.trim() : '';
@@ -551,7 +559,9 @@ async function authorizeHold(req, res, purpose) {
                 // Premium method lock SERVER par (2026-12-10): Free/Trial
                 // DevTools/custom code se methodId badal kar bhi Premium
                 // method authorize nahi kar sakta. Trial != Premium.
-                const { isPremiumMethod } = require('../patch/pwaMethods');
+                const { isPremiumMethod, methodCreditCost, methodQuality } = require('../patch/pwaMethods');
+                creditCost = methodCreditCost(methodId);
+                qualityTier = methodQuality(methodId);
                 if (isPremiumMethod(methodId) && !premium) {
                     return res.status(403).json({
                         authorized: false,
@@ -612,6 +622,8 @@ async function authorizeHold(req, res, purpose) {
                     ...(creditsHeld !== undefined ? { creditsHeld } : {}),
                     ...(creditsAvailable !== undefined ? { creditsAvailable } : {}),
                     isPro: premium,
+                    creditCost,
+                    ...(qualityTier ? { quality: qualityTier } : {}),
                     ...extra
                 });
             };
@@ -638,6 +650,7 @@ async function authorizeHold(req, res, purpose) {
                         watermarkRequired: isVidvip ? watermarkRequired : false,
                         trialFree: isVidvip ? trialFree : false,
                         fileSizeBytes: isVidvip ? vidvipFileSizeBytes : 0,
+                        creditCost,
                         used: false,
                         paidAt: null,
                         commitClaimAt: null,
@@ -735,12 +748,12 @@ async function authorizeHold(req, res, purpose) {
 
                 const held = await countLiveHolds(target);
                 const available = (Number(fresh.credits) || 0) - held;
-                if (available < 1) {
-                    return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                if (available < creditCost) {
+                    return res.status(402).json({ authorized: false, error: creditCost > 1 ? `Is quality ke liye ${creditCost} credits chahiye. Credits kam hain.` : 'No credits remaining. Please upgrade or redeem voucher.' });
                 }
 
                 const locked = await User.findOneAndUpdate(
-                    { username: target, credits: { $gte: held + 1 }, $or: [{ holdSeq: fresh.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
+                    { username: target, credits: { $gte: held + creditCost }, $or: [{ holdSeq: fresh.holdSeq || 0 }, { holdSeq: { $exists: false } }] },
                     { $inc: { holdSeq: 1 } },
                     { new: true }
                 );
@@ -749,7 +762,7 @@ async function authorizeHold(req, res, purpose) {
                 // v147 F2: CAS ke BAAD dobara count karo, phir mint.
                 heldNow = await countLiveHolds(target);
                 availableNow = (Number(locked.credits) || 0) - heldNow;
-                if (availableNow < 1) {
+                if (availableNow < creditCost) {
                     return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
                 }
                 lockedUser = locked;
@@ -768,8 +781,8 @@ async function authorizeHold(req, res, purpose) {
                 trialFree: false,
                 watermarkRequired: isVidvip ? !premium : false,
                 credits: lockedUser.credits,
-                creditsAvailable: availableNow - 1,
-                creditsHeld: heldNow + 1
+                creditsAvailable: availableNow - creditCost,
+                creditsHeld: heldNow + creditCost
             });
         } finally {
             await releaseHoldLock(target, lock.lockId);
@@ -823,10 +836,10 @@ async function commitHold(username, authToken, purpose) {
             ? 'Credit deducted for live_call (confirm-live-call commit)'
             : 'Credit deducted for video_patch (confirm-patch commit)';
 
-    async function deductAndMarkPaid(claimAt) {
+    async function deductAndMarkPaid(claimAt, cost = 1) {
         const { user: updatedUser } = await modifyCredits({
             username,
-            amount: -1,
+            amount: -Math.max(1, Number(cost) || 1),
             // Ledger/stats pehchan: vidvip export apni type se dikhe,
             // Kamaal patch/live waisay hi usage_deduct.
             type: isVidvip ? 'vidvip_export' : 'usage_deduct',
@@ -945,7 +958,7 @@ async function commitHold(username, authToken, purpose) {
             return trialResult;
         }
         try {
-            const updatedUser = await deductAndMarkPaid(flipClaimAt);
+            const updatedUser = await deductAndMarkPaid(flipClaimAt, flipped.creditCost);
             return { outcome: 'paid', user: updatedUser };
         } catch (deductErr) {
             if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
@@ -1005,7 +1018,7 @@ async function commitHold(username, authToken, purpose) {
             return { outcome: 'already' };
         }
         try {
-            const updatedUser = await deductAndMarkPaid(claimed.commitClaimAt);
+            const updatedUser = await deductAndMarkPaid(claimed.commitClaimAt, row.creditCost);
             return { outcome: 'paid', user: updatedUser };
         } catch (deductErr) {
             if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
