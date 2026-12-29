@@ -33,7 +33,7 @@ const {
 
 // Admin Login
 // 4A (M-P2-19): getUsers response allowlist (exported for the regression test).
-const USER_LIST_FIELDS = 'username name email phone deviceId credits creditsEarned tag isPro betaMember proPlan planExpiry planExpiryDate tier status banReason role referralCode referredBy createdAt lastActiveAt';
+const USER_LIST_FIELDS = 'username name email phone deviceId credits creditsEarned tag isPro betaMember proPlan planExpiry planExpiryDate tier status banReason role referralCode referredBy autoDownload createdAt lastActiveAt';
 
 // 4A (M-P1-04): fixed ~400ms delay on failed admin logins (constant-time:
 // the same delay runs whether the username or the password was wrong).
@@ -175,7 +175,9 @@ async function getUsers(req, res) {
             .select(USER_LIST_FIELDS)
             .lean();
 
-        return res.json({ success: true, count: users.length, users });
+        // Legacy rows mein autoDownload field nahi hota — default false.
+        const withSettings = users.map((u) => ({ ...u, autoDownload: u.autoDownload === true }));
+        return res.json({ success: true, count: withSettings.length, users: withSettings });
     } catch (e) {
         return serverError(res, e);
     }
@@ -858,10 +860,20 @@ async function getAdminConfig(req, res) {
     }
     try {
         const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
-        const { PWA_METHODS } = require('../patch/pwaMethods');
+        const { PWA_METHODS, canonicalMethodId } = require('../patch/pwaMethods');
+        // Legacy disabled/default ids 5-darjay catalog par canonical
+        // karke bhejo, taake panel toggles sahi darjay par lagein.
+        const rawPm = conf?.patchMethods || {};
+        const catalogIds = new Set(PWA_METHODS.map((m) => m.id));
+        const canonicalDefault = rawPm.defaultId ? canonicalMethodId(rawPm.defaultId) : null;
         return res.json({
             success: true,
-            patchMethods: conf?.patchMethods || { disabledIds: [], defaultId: null },
+            patchMethods: {
+                disabledIds: [...new Set((Array.isArray(rawPm.disabledIds) ? rawPm.disabledIds : [])
+                    .map((id) => canonicalMethodId(id))
+                    .filter((id) => catalogIds.has(id)))],
+                defaultId: catalogIds.has(canonicalDefault) ? canonicalDefault : null
+            },
             // Method catalog for the App Control toggles — internal ids
             // go ONLY to the authenticated admin (never the public
             // config, never baked into the public admin.html).

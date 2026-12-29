@@ -97,16 +97,25 @@ function bearer30d(username) {
 // --- login -------------------------------------------------------------------
 
 describe('PWA login', () => {
-    it('sets access + refresh + csrf cookies, no token in the body, Android token untouched', async () => {
+    it('sets access + refresh + csrf cookies, bearer token in body (2026-12-29), Android token untouched', async () => {
         const { jar, res } = await pwaLogin('pwauser');
         assert.equal(res.status, 200);
         assert.equal(res.json.success, true);
         assert.equal(res.json.user.username, 'pwauser');
-        assert.equal(res.json.token, undefined);
+        // 2026-12-29 session-save: 30d bearer token body mein milta hai
+        // (frontend localStorage ke liye) — lekin ye naya mint hai,
+        // stored Android token nahi, aur access/refresh pair nahi hai.
+        assert.equal(typeof res.json.token, 'string');
+        assert.equal(res.json.accessToken, undefined);
+        assert.equal(res.json.refreshToken, undefined);
+        const bearer = jwt.verify(res.json.token, process.env.JWT_SECRET);
+        assert.equal(bearer.username, 'pwauser');
+        assert.ok(bearer.exp * 1000 - Date.now() > 29 * 24 * 60 * 60 * 1000, 'bearer ~30 din');
+        assert.ok(bearer.exp * 1000 - Date.now() <= 30 * 24 * 60 * 60 * 1000 + 5000);
         assert.ok(jar.kamaal_access, 'access cookie set');
         assert.ok(jar.kamaal_refresh, 'refresh cookie set');
         assert.ok(jar.kamaal_csrf, 'csrf cookie set');
-        // No token value anywhere in the body — incl. the stored Android token.
+        // Cookie token values body mein nahi — stored Android token bhi nahi.
         assert.ok(!res.text.includes(jar.kamaal_access));
         assert.ok(!res.text.includes(jar.kamaal_refresh));
         assert.ok(!res.text.includes('android-stored-30d-token'));
@@ -122,6 +131,9 @@ describe('PWA login', () => {
         assert.match(byName.kamaal_access, /Path=\/api/i);
         assert.match(byName.kamaal_refresh, /HttpOnly/i);
         assert.match(byName.kamaal_refresh, /Path=\/api\/pwa\/auth/i);
+        // Refresh cookie kam az kam 90 din (2026-12-29).
+        const refreshMaxAge = Number((byName.kamaal_refresh.match(/Max-Age=(\d+)/i) || [])[1]);
+        assert.ok(refreshMaxAge >= 90 * 24 * 60 * 60, `refresh Max-Age ${refreshMaxAge} >= 90 din`);
         assert.ok(!/HttpOnly/i.test(byName.kamaal_csrf), 'csrf cookie must NOT be httpOnly');
         assert.match(byName.kamaal_csrf, /Path=\//i);
         for (const c of res.setCookies) {

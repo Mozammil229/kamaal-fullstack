@@ -147,6 +147,7 @@ function toSafeWebUser(u) {
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
         source: 'web',
+        autoDownload: false,
         credits: null,
         promoCredits: null,
         creditsEarned: null,
@@ -185,6 +186,7 @@ function toSafeAppUser(u) {
         updatedAt: u.updatedAt || u.lastActiveAt || null,
         source: 'app',
         registeredVia: u.registeredVia || '',
+        autoDownload: u.autoDownload === true,
         // ADMIN USERS ENRICHMENT (2026-12-06): credits/plan/usage for
         // the Site Admin list. Read-only copies — credits logic and
         // hold/commit live in creditController/ledgerService, untouched.

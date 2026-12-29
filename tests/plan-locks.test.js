@@ -17,9 +17,10 @@ test('premium methods locked: internal + frontend alias ids', () => {
         'kammal-method-4','kammal-method-6','kammal-ios-method-1','pro']) {
         assert.equal(isPremiumMethod(id), true, id);
     }
-    // 2026-12-24: sirf top/default Haze-style Method 5 free hai.
+    // 2026-12-29: sirf Fast 720p (Method 5) free hai; legacy Method 8
+    // usi darjay par map hai, baqi legacy ids premium darjon par.
     for (const id of ['smart-auto','kammal-method-5','patchKrypton','method5',
-        '',undefined,null]) {
+        'kammal-method-8','patchNoEncode','',undefined,null]) {
         assert.equal(isPremiumMethod(id), false, String(id));
     }
 });

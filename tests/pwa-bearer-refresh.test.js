@@ -3,7 +3,9 @@
 // 2026-12-25 iPhone Safari session fix: cookie-blocked browsers (Safari
 // ITP, cross-site groups.id -> vercel.app) use tokenMode:'bearer' —
 // access+refresh pair in the body, refresh presented via header, same
-// rotation/reuse rules. Default login still returns NO token in body.
+// rotation/reuse rules. 2026-12-29: har login/refresh par 30d bearer
+// `token` body mein milta hai (localStorage session); access+refresh
+// pair sirf tokenMode:'bearer' par.
 
 const stubs = require('./4d-pwa-stubs');
 const { describe, it, before, after } = require('node:test');
@@ -34,13 +36,24 @@ async function call(method, path, { headers = {}, body } = {}) {
 }
 
 describe('PWA bearer backup session (Safari ITP)', () => {
-    it('default login: no token in body (unchanged)', async () => {
+    it('default login: 30d bearer token in body, no access/refresh pair', async () => {
         const res = await call('POST', '/api/pwa/auth/login', {
             body: { username: 'pwauser', password: PASSWORD }
         });
         assert.equal(res.status, 200);
+        assert.equal(typeof res.json.token, 'string');
         assert.equal(res.json.accessToken, undefined);
         assert.equal(res.json.refreshToken, undefined);
+        // Bearer token cookie ke baghair /api/me par chalta hai.
+        const me = await call('GET', '/api/me', {
+            headers: { Authorization: `Bearer ${res.json.token}` }
+        });
+        assert.equal(me.status, 200);
+        assert.equal(me.json.user.autoDownload, false, 'autoDownload default false');
+        // Refresh cookie kam az kam 90 din.
+        const refreshCookie = res.setCookies.find((c) => c.startsWith('kamaal_refresh='));
+        const maxAge = Number((refreshCookie.match(/Max-Age=(\d+)/i) || [])[1]);
+        assert.ok(maxAge >= 90 * 24 * 60 * 60, `refresh Max-Age ${maxAge}`);
     });
 
     it('tokenMode bearer login returns pair; access works as Bearer; refresh via header rotates', async () => {
@@ -64,6 +77,7 @@ describe('PWA bearer backup session (Safari ITP)', () => {
             body: { tokenMode: 'bearer' }
         });
         assert.equal(ref.status, 200);
+        assert.equal(typeof ref.json.token, 'string', 'refresh par naya 30d bearer token');
         assert.ok(ref.json.accessToken);
         assert.ok(ref.json.refreshToken);
         assert.notEqual(ref.json.refreshToken, login.json.refreshToken);

@@ -1,8 +1,9 @@
 // SECURITY HARDENING (2026-12-10) — credit race / admin fail-closed /
 // rate-limit bucket reset / public-config leak.
 //
-// NOTE (2026-12-24): authorize bodies use a FREE method — the premium
-// method lock (trial != premium) 403d these race tests before the race.
+// NOTE (2026-12-24, 2026-12-29 darjay): authorize bodies use the FREE
+// Fast 720p method (patchKrypton, 1 credit) — premium darjay trial
+// user ko 403 kar dete hain, race se pehle hi.
 // Real Mongoose + in-memory Mongo (stub harness cannot prove atomic
 // findOneAndUpdate guard semantics). ADMIN_PASS is deliberately UNSET
 // for this whole file: admin login + direct-key auth must fail closed.
@@ -73,7 +74,7 @@ test('race: authorize vs deduct for the last credit — exactly one wins', async
         const deductRes = mockRes();
         await Promise.all([
             creditController.authorizePatch(
-                { user: { username }, body: { fileSizeBytes: 1000, methodId: 'patchWtmUnknownDuration' } }, authRes),
+                { user: { username }, body: { fileSizeBytes: 1000, methodId: 'patchKrypton' } }, authRes),
             creditController.deductCredit(
                 { user: { username }, body: { amount: 1, reason: 'video patch' } }, deductRes)
         ]);
@@ -100,7 +101,7 @@ test('race: two concurrent authorizes for the last credit — exactly one hold',
     const User = require('../src/models/User');
     await User.create({ username: 'race_auth2', passwordHash: 'x', credits: 1, status: 'active' });
     const r1 = mockRes(); const r2 = mockRes();
-    const body = { fileSizeBytes: 1000, methodId: 'patchWtmUnknownDuration' };
+    const body = { fileSizeBytes: 1000, methodId: 'patchKrypton' };
     await Promise.all([
         creditController.authorizePatch({ user: { username: 'race_auth2' }, body }, r1),
         creditController.authorizePatch({ user: { username: 'race_auth2' }, body }, r2)
@@ -114,7 +115,7 @@ test('race: two concurrent confirms of one token deduct exactly once', async () 
     await User.create({ username: 'race_confirm', passwordHash: 'x', credits: 3, status: 'active' });
     const authRes = mockRes();
     await creditController.authorizePatch(
-        { user: { username: 'race_confirm' }, body: { fileSizeBytes: 1000, methodId: 'patchWtmUnknownDuration' } }, authRes);
+        { user: { username: 'race_confirm' }, body: { fileSizeBytes: 1000, methodId: 'patchKrypton' } }, authRes);
     assert.equal(authRes.statusCode, 200);
     const c1 = mockRes(); const c2 = mockRes();
     await Promise.all([
@@ -130,7 +131,7 @@ test('held credit cannot be spent by deduct or transfer (sequential)', async () 
     await User.create({ username: 'hold_receiver', passwordHash: 'x', credits: 0, status: 'active' });
     const authRes = mockRes();
     await creditController.authorizePatch(
-        { user: { username: 'hold_owner' }, body: { fileSizeBytes: 1000, methodId: 'patchWtmUnknownDuration' } }, authRes);
+        { user: { username: 'hold_owner' }, body: { fileSizeBytes: 1000, methodId: 'patchKrypton' } }, authRes);
     assert.equal(authRes.statusCode, 200);
     const d = mockRes();
     await creditController.deductCredit({ user: { username: 'hold_owner' }, body: { amount: 1 } }, d);
@@ -249,8 +250,9 @@ test('public app config exposes no internal method ids / tool path / templates',
         assert.ok(!text.includes(leak), `public config must not contain ${leak}`);
     }
     // Clients still learn WHICH methods are off / default — by display name.
-    assert.deepEqual(res.body.patchMethods.disabledNames, ['Kammal Method 5']);
-    assert.equal(res.body.patchMethods.defaultName, 'Kammal Method 6');
+    assert.deepEqual(res.body.patchMethods.disabledNames, ['Kammal Method 5 · Fast 720p']);
+    // Legacy default id (patchLodTikV7) naye 4K darjay ka naam deta hai.
+    assert.equal(res.body.patchMethods.defaultName, 'Kammal Method 4 · 4K 60fps');
 });
 
 // --- 5. LOW legacy plaintext fallback ------------------------------------

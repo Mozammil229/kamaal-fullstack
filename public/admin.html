@@ -759,7 +759,7 @@
                     <div class="flex items-center justify-between mb-3">
                         <div>
                             <h3 class="text-base font-black text-emerald-400">PATCH METHODS ON / OFF</h3>
-                            <p class="text-xs text-gray-400">Kammal Method 1–6 + Kammal iOS Method 1. Off method server par authorize nahi hota. Kam az kam ek ON rakho.</p>
+                            <p class="text-xs text-gray-400">5 quality darjay: Fast 720p (FREE, 1 credit) · 1080p 60fps (2) · 2K 60fps (3) · 4K 60fps (5) · Premium (6). Off method server par authorize nahi hota. Kam az kam ek ON rakho.</p>
                         </div>
                         <i class="fa-solid fa-sliders text-emerald-400 text-2xl"></i>
                     </div>
@@ -1773,6 +1773,7 @@
                 const sub = (u.name ? '<div class="text-[10px] text-gray-400">' + escapeHtml(u.name) + '</div>' : '') + (u.email && u.username ? '<div class="text-[10px] text-gray-500">@' + escapeHtml(u.username) + '</div>' : '');
                 const tag = '<span class="px-1.5 py-0.5 rounded text-[9px] font-black ' + (source === 'app' ? 'bg-sky-500/20 text-sky-300' : 'bg-violet-500/20 text-violet-300') + '">' + source.toUpperCase() + '</span>';
                 const via = source === 'app' && u.registeredVia ? '<div class="text-[10px] text-gray-500">via ' + escapeHtml(u.registeredVia) + '</div>' : '';
+                const autoDl = source === 'app' ? '<div class="text-[10px] text-gray-500">Auto-download: ' + (u.autoDownload ? 'ON' : 'OFF') + '</div>' : '';
                 const creditsCell = u.credits === null || u.credits === undefined
                     ? '<span class="text-gray-500">—</span>'
                     : '<span class="text-white font-black">' + Number(u.credits).toLocaleString() + '</span>' + (u.promoCredits ? '<div class="text-[10px] text-gray-500">' + Number(u.promoCredits).toLocaleString() + ' promo</div>' : '');
@@ -1781,7 +1782,7 @@
                     : '<span class="text-white font-bold">' + Number(u.videosPatched).toLocaleString() + '</span>' + (u.videosEnhanced4K ? '<div class="text-[10px] text-gray-500">+' + Number(u.videosEnhanced4K).toLocaleString() + ' 4K</div>' : '');
                 return '<tr>' +
                     '<td class="px-4 py-3"><input type="checkbox" class="accent-red-400 w-4 h-4 align-middle" ' + (selectedWebUsers.has(webUserKey(u.id, source)) ? 'checked ' : '') + 'onchange="toggleWebUserSelected(' + q(u.id) + ', ' + q(source) + ', this.checked)"></td>' +
-                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + via + '</td>' +
+                    '<td class="px-4 py-3 text-white break-all">' + escapeHtml(identity) + ' ' + tag + sub + via + autoDl + '</td>' +
                     '<td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ' + (disabled ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300') + '">' + (disabled ? 'DISABLED' : 'ACTIVE') + '</span></td>' +
                     '<td class="px-4 py-3">' + creditsCell + '</td>' +
                     '<td class="px-4 py-3">' + webUserPlanBadge(u) + '</td>' +

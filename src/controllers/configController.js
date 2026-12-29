@@ -125,8 +125,10 @@ async function getAppConfig(req, res) {
                 const { methodDisplayName } = require('../patch/pwaMethods');
                 const pm = conf.patchMethods || {};
                 return {
-                    disabledNames: (Array.isArray(pm.disabledIds) ? pm.disabledIds : [])
-                        .map((id) => methodDisplayName(id)),
+                    // Legacy ids canonical darjay ka naam dete hain;
+                    // duplicate naam (legacy + naya dono stored) aik bar.
+                    disabledNames: [...new Set((Array.isArray(pm.disabledIds) ? pm.disabledIds : [])
+                        .map((id) => methodDisplayName(id)))],
                     defaultName: pm.defaultId ? methodDisplayName(pm.defaultId) : null
                 };
             })(),

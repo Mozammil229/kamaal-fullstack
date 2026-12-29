@@ -393,12 +393,19 @@ async function countLiveHolds(username) {
     const trialFreeLive = await PatchAuthorization.countDocuments({
         username, used: false, expiresAt: { $gt: now }, trialFree: true
     });
-    // Quality darjay (2026-12-28): top 4K+ Ultra hold 2 credits
-    // reserve karta hai — row 1 hai, lekin held credits 2 ginay jayen.
-    const twoCreditLive = await PatchAuthorization.countDocuments({
-        username, used: false, expiresAt: { $gt: now }, creditCost: 2
-    });
-    return Math.max(0, total - trialFreeLive + twoCreditLive);
+    // Quality darjay (2026-12-29): hold row 1 hoti hai lekin credits
+    // darjay jitne reserve hote hain (2/3/5/6) — held gin-ti mein har
+    // row ke creditCost ka (cost-1) extra hissa shamil karo, warna
+    // balance se zyada hold ban sakta hai. Legacy rows (field nahi
+    // ya creditCost 1) pehle ki tarah 1 gini jati hain.
+    let extraHeld = 0;
+    for (const cost of [2, 3, 5, 6]) {
+        const rows = await PatchAuthorization.countDocuments({
+            username, used: false, expiresAt: { $gt: now }, creditCost: cost
+        });
+        extraHeld += rows * (cost - 1);
+    }
+    return Math.max(0, total - trialFreeLive + extraHeld);
 }
 
 function sleepMs(ms) {
@@ -504,7 +511,7 @@ async function authorizeHold(req, res, purpose) {
             // blocked patch costs nothing. Credit still deducts on both
             // free and Pro patches at confirm time (unchanged rule).
             let canonicalMethodId = '';
-            // Quality darjay: top method 2 credits, baqi 1 (live/vidvip 1).
+            // Quality darjay (2026-12-29): 1/2/3/5/6 credits (live/vidvip 1).
             let creditCost = 1;
             let qualityTier = '';
             if (purpose === 'patch') {
@@ -572,7 +579,11 @@ async function authorizeHold(req, res, purpose) {
                 if (methodId) {
                     const AppConfig = require('../models/AppConfig');
                     const conf = await AppConfig.findOne({ key: 'global_config' }).lean();
-                    const disabled = conf?.patchMethods?.disabledIds || [];
+                    // Legacy disabled ids canonical darjay par map karo,
+                    // taake purani admin config bhi wahi method off rakhe.
+                    const { canonicalMethodId: toCanonicalDisabled } = require('../patch/pwaMethods');
+                    const disabled = (conf?.patchMethods?.disabledIds || [])
+                        .map((id) => toCanonicalDisabled(id));
                     if (disabled.includes(methodId)) {
                         return res.status(403).json({
                             authorized: false,
@@ -749,7 +760,17 @@ async function authorizeHold(req, res, purpose) {
                 const held = await countLiveHolds(target);
                 const available = (Number(fresh.credits) || 0) - held;
                 if (available < creditCost) {
-                    return res.status(402).json({ authorized: false, error: creditCost > 1 ? `Is quality ke liye ${creditCost} credits chahiye. Credits kam hain.` : 'No credits remaining. Please upgrade or redeem voucher.' });
+                    return res.status(402).json({
+                        authorized: false,
+                        code: 'INSUFFICIENT_CREDITS',
+                        creditCost,
+                        credits: Number(fresh.credits) || 0,
+                        creditsHeld: held,
+                        creditsAvailable: Math.max(0, available),
+                        error: creditCost > 1
+                            ? `Is quality ke liye ${creditCost} credits chahiye. Aap ke paas ${Math.max(0, available)} available hain — credits kam hain.`
+                            : 'No credits remaining. Please upgrade or redeem voucher.'
+                    });
                 }
 
                 const locked = await User.findOneAndUpdate(
@@ -763,7 +784,17 @@ async function authorizeHold(req, res, purpose) {
                 heldNow = await countLiveHolds(target);
                 availableNow = (Number(locked.credits) || 0) - heldNow;
                 if (availableNow < creditCost) {
-                    return res.status(402).json({ authorized: false, error: 'No credits remaining. Please upgrade or redeem voucher.' });
+                    return res.status(402).json({
+                        authorized: false,
+                        code: 'INSUFFICIENT_CREDITS',
+                        creditCost,
+                        credits: Number(locked.credits) || 0,
+                        creditsHeld: heldNow,
+                        creditsAvailable: Math.max(0, availableNow),
+                        error: creditCost > 1
+                            ? `Is quality ke liye ${creditCost} credits chahiye. Aap ke paas ${Math.max(0, availableNow)} available hain — credits kam hain.`
+                            : 'No credits remaining. Please upgrade or redeem voucher.'
+                    });
                 }
                 lockedUser = locked;
                 break;

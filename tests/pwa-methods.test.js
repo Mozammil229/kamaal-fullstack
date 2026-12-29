@@ -26,8 +26,9 @@ test('every method display name is Kammal Method N / Kammal iOS Method N', () =>
     for (const m of PWA_METHODS) {
         assert.match(m.name, /^Kammal (iOS )?Method \d+ · /);
     }
-    assert.equal(methodDisplayName('patchKrypton'), 'Kammal Method 5 · 720p');
-    assert.equal(methodDisplayName('patchZeroMethod'), 'Kammal iOS Method 1 · 4K');
+    assert.equal(methodDisplayName('patchKrypton'), 'Kammal Method 5 · Fast 720p');
+    // Legacy iOS id naye 4K darjay par map hota hai (2026-12-29).
+    assert.equal(methodDisplayName('patchZeroMethod'), 'Kammal Method 4 · 4K 60fps');
     assert.equal(methodDisplayName('unknown'), 'Kammal Method');
 });
 
@@ -43,10 +44,16 @@ test('100 MB rule: exactly 100 MB free-allowed, larger needs Pro', () => {
 
 test('canonicalMethodId trims and maps every alias to its internal id', () => {
     assert.equal(canonicalMethodId('patchKrypton'), 'patchKrypton');
-    assert.equal(canonicalMethodId(' kammal-method-1 '), 'patchWtmUnknownDuration');
-    assert.equal(canonicalMethodId('method1'), 'patchWtmUnknownDuration');
-    assert.equal(canonicalMethodId(' kammal-ios-method-1'), 'patchZeroMethod');
-    assert.equal(canonicalMethodId('method6 '), 'patchLodTikV7');
+    // Legacy ids (2026-12-29): catalog se bahar, naye darjay par map.
+    assert.equal(canonicalMethodId(' kammal-method-1 '), 'patchEditingEnhancerFps');
+    assert.equal(canonicalMethodId('method1'), 'patchEditingEnhancerFps');
+    assert.equal(canonicalMethodId('patchWtmUnknownDuration'), 'patchEditingEnhancerFps');
+    assert.equal(canonicalMethodId(' kammal-ios-method-1'), 'patchEnhanced');
+    assert.equal(canonicalMethodId('patchZeroMethod'), 'patchEnhanced');
+    assert.equal(canonicalMethodId('method6 '), 'patchEnhanced');
+    assert.equal(canonicalMethodId('patchLodTikV7'), 'patchEnhanced');
+    assert.equal(canonicalMethodId('kammal-method-8'), 'patchKrypton');
+    assert.equal(canonicalMethodId('patchNoEncode'), 'patchKrypton');
     assert.equal(canonicalMethodId('pro'), 'pro');
     assert.equal(canonicalMethodId('madeUpMethod'), null);
     assert.equal(canonicalMethodId(''), null);
@@ -59,16 +66,17 @@ test('canonicalMethodId trims and maps every alias to its internal id', () => {
     assert.equal(canonicalMethodId('method7'), 'patchCombo7');
     assert.equal(isPremiumMethod('kammal-method-7'), true);
     assert.equal(isKnownMethod('method7'), true);
-    assert.equal(methodDisplayName('kammal-method-7'), 'Kammal Method 7 · 4K+ Ultra Dolby Vision');
+    assert.equal(methodDisplayName('kammal-method-7'), 'Kammal Method 7 · Premium');
     assert.equal(isKnownMethod(' method3 '), true);
     assert.equal(isKnownMethod('nope'), false);
-    assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5 · 720p');
+    assert.equal(methodDisplayName('kammal-method-5'), 'Kammal Method 5 · Fast 720p');
 });
 
 test('admin method control validation', () => {
     assert.deepEqual(
-        normalizePatchMethods({ disabledIds: ['patchKrypton', 'bogus'], defaultId: 'patchWtmUnknownDuration' }).value,
-        { disabledIds: ['patchKrypton'], defaultId: 'patchWtmUnknownDuration' }
+        // Legacy disabled/default canonical darjay par ajate hain.
+        normalizePatchMethods({ disabledIds: ['patchKrypton', 'bogus', 'patchLodTikV7'], defaultId: 'patchWtmUnknownDuration' }).value,
+        { disabledIds: ['patchKrypton', 'patchEnhanced'], defaultId: 'patchEditingEnhancerFps' }
     );
     assert.ok(normalizePatchMethods({ disabledIds: PWA_METHODS.map((m) => m.id) }).error);
     assert.ok(normalizePatchMethods({ disabledIds: ['patchKrypton'], defaultId: 'patchKrypton' }).error);
@@ -77,28 +85,45 @@ test('admin method control validation', () => {
     assert.deepEqual(normalizePatchMethods({}).value, { disabledIds: [], defaultId: null });
 });
 
-test('quality darjay: 720p -> 1080p -> 4K -> 4K+ Ultra (2 credits, premium)', () => {
-    assert.equal(methodQuality('kammal-method-5'), '720p');
-    assert.equal(methodQuality('kammal-method-1'), '1080p');
-    assert.equal(methodQuality('kammal-method-2'), '1080p');
-    assert.equal(methodQuality('kammal-method-3'), '4K');
-    assert.equal(methodQuality('kammal-method-4'), '4K');
-    assert.equal(methodQuality('kammal-method-6'), '4K');
-    assert.equal(methodQuality('kammal-ios-method-1'), '4K');
-    assert.equal(methodQuality('kammal-method-7'), '4K+ Ultra Dolby Vision');
-    assert.equal(methodCreditCost('kammal-method-7'), 2);
-    assert.equal(methodCreditCost(' patchCombo7 '), 2);
-    for (const id of ['kammal-method-5','kammal-method-1','kammal-method-2','kammal-method-3','kammal-method-4','kammal-method-6','kammal-ios-method-1','pro','unknown','']) {
-        assert.equal(methodCreditCost(id), 1, id);
-    }
+test('5 quality darjay (2026-12-29): Fast 720p FREE 1, 1080p 2, 2K 3, 4K 5, Premium 6', () => {
+    assert.equal(PWA_METHODS.length, 5, 'catalog mein sirf 5 darjay');
+    assert.deepEqual(PWA_METHODS.map((m) => [m.id, m.quality, m.creditCost, !!m.premium]), [
+        ['patchKrypton', 'Fast 720p', 1, false],
+        ['patchEditingEnhancerFps', '1080p 60fps', 2, true],
+        ['patchCompressbaseRepaired', '2K 60fps', 3, true],
+        ['patchEnhanced', '4K 60fps', 5, true],
+        ['patchCombo7', 'Premium', 6, true]
+    ]);
+    assert.equal(methodQuality('kammal-method-5'), 'Fast 720p');
+    assert.equal(methodQuality('kammal-method-2'), '1080p 60fps');
+    assert.equal(methodQuality('kammal-method-3'), '2K 60fps');
+    assert.equal(methodQuality('kammal-method-4'), '4K 60fps');
+    assert.equal(methodQuality('kammal-method-7'), 'Premium');
+    assert.equal(methodCreditCost('kammal-method-5'), 1);
+    assert.equal(methodCreditCost('kammal-method-2'), 2);
+    assert.equal(methodCreditCost('kammal-method-3'), 3);
+    assert.equal(methodCreditCost('kammal-method-4'), 5);
+    assert.equal(methodCreditCost('kammal-method-7'), 6);
+    assert.equal(methodCreditCost(' patchCombo7 '), 6);
+    // Legacy map credits bhi naye darjay ke.
+    assert.equal(methodCreditCost('kammal-method-1'), 2);
+    assert.equal(methodCreditCost('kammal-method-6'), 5);
+    assert.equal(methodCreditCost('kammal-ios-method-1'), 5);
+    assert.equal(methodCreditCost('kammal-method-8'), 1);
+    // Android 'pro' recipe pehle jaisa; unknown ka cost authorize par
+    // reject hota hai, yahan sirf safe default 1 hai.
+    assert.equal(methodCreditCost('pro'), 1);
+    assert.equal(methodCreditCost('unknown'), 1);
     assert.equal(isPremiumMethod('kammal-method-7'), true);
+    assert.equal(isPremiumMethod('kammal-method-5'), false);
+    assert.equal(isPremiumMethod('kammal-method-8'), false, 'legacy Method 8 ab Fast free darja hai');
 });
 
-test('Method 8 Free Fast (bina encode): sab se neeche, free, 1 credit', () => {
-    assert.equal(canonicalMethodId('kammal-method-8'), 'patchNoEncode');
-    assert.equal(canonicalMethodId('method8'), 'patchNoEncode');
+test('legacy Method 8 ab Fast 720p free darja hai, catalog mein alag nahi', () => {
+    assert.equal(canonicalMethodId('kammal-method-8'), 'patchKrypton');
+    assert.equal(canonicalMethodId('method8'), 'patchKrypton');
     assert.equal(isPremiumMethod('kammal-method-8'), false);
     assert.equal(methodCreditCost('kammal-method-8'), 1);
-    assert.equal(PWA_METHODS[PWA_METHODS.length - 1].id, 'patchNoEncode');
-    assert.equal(PWA_METHODS[0].id, 'patchKrypton', 'Method 5 free top/default waisa hi');
+    assert.ok(!PWA_METHODS.some((m) => m.id === 'patchNoEncode'));
+    assert.equal(PWA_METHODS[0].id, 'patchKrypton', 'Fast 720p free pehla darja');
 });

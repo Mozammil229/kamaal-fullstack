@@ -141,6 +141,8 @@ function toSafeUser(u) {
         phone: u.phone,
         displayKamalId: u.displayKamalId,
         preferredLanguage: u.preferredLanguage,
+        // Auto-download setting (2026-12-29): legacy row = false.
+        autoDownload: u.autoDownload === true,
         deviceId: u.deviceId,
         credits: u.credits,
         // PHASE E — TAG/LEVEL badge (computed on read from lifetime earned).

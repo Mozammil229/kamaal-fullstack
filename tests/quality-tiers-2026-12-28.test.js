@@ -1,18 +1,14 @@
-// P-1b (D-12c, HOLD MODEL) — hold / commit / release / expiry tests.
+// Quality darjay hold/commit tests — 2026-12-28 mein shuru, 2026-12-29
+// user order par 5 darjon par update: Fast 720p FREE 1, 1080p 60fps 2,
+// 2K 60fps 3, 4K 60fps 5, Premium 6 (sab se upar, Trial nahi).
+// Legacy ids naye darjon par map hote hain; unknown reject hai.
 //
 // Boots the REAL app over HTTP with the shared 4D in-memory stubs
-// (tests/4d-pwa-stubs.js: stubbed db + User + Transaction) plus in-memory
-// PatchAuthorization + PatchRecipe stubs installed here before the app
-// loads — the same require.cache pattern as tests/p1-confirm-patch.test.js.
-// Test users are cloned from the stub store per test (fresh username =
-// fresh rate-limit bucket + exact starting credits), so tests are
-// independent of each other and of the P-1 file's balances.
+// plus in-memory PatchAuthorization + PatchRecipe stubs (same pattern
+// as tests/p1-confirm-patch.test.js). Fresh username per test = fresh
+// rate-limit bucket + exact starting credits.
 //
-// The stub has no TTL sweeper, so an expired row stays readable —
-// exactly what the expiry tests need (in production the TTL deletes the
-// row, which presents the same way: the hold no longer counts).
-//
-// Run: `node --test tests/p1b-hold-model.test.js`
+// Run: `node --test tests/quality-tiers-2026-12-28.test.js`
 
 'use strict';
 
@@ -177,69 +173,139 @@ after(async () => {
 
 const TOP = { methodId: 'kammal-method-7', fileSizeBytes: 10 * 1024 * 1024 };
 function makePremium(u) { u.isPro = true; u.proPlan = 'lifetime'; u.planExpiry = 'Lifetime'; u.planExpiryDate = null; return u; }
-
-test('Q28-TOP: premium top authorize holds 2, confirm deducts exactly 2', async () => {
-    makePremium(ensureUser('q28-top', 5));
-    const r = await post('/api/authorize-patch', 'q28-top', { ...TOP, requestId: 'q28-top-1' });
+function makeFree(u) { u.isPro = false; u.proPlan = 'none'; u.planExpiry = ''; u.planExpiryDate = null; return u; }
+async function release(username, authToken) {
+    const r = await post('/api/release-patch', username, { authToken });
     assert.equal(r.status, 200, r.body);
-    assert.equal(r.json.creditCost, 2);
-    assert.equal(r.json.quality, '4K+ Ultra Dolby Vision');
-    assert.equal(r.json.creditsHeld, 2);
-    assert.equal(r.json.creditsAvailable, 3);
-    let b = await balance('q28-top');
-    assert.equal(b.credits, 5, 'authorize deducts nothing');
-    assert.equal(b.creditsHeld, 2);
-    assert.equal(b.creditsAvailable, 3);
-    const c = await post('/api/confirm-patch', 'q28-top', { authToken: r.json.authToken });
+    return r;
+}
+
+test('Q29-TOP: premium top authorize holds 6, confirm deducts exactly 6', async () => {
+    makePremium(ensureUser('q29-top', 10));
+    const r = await post('/api/authorize-patch', 'q29-top', { ...TOP, requestId: 'q29-top-1' });
+    assert.equal(r.status, 200, r.body);
+    assert.equal(r.json.creditCost, 6);
+    assert.equal(r.json.quality, 'Premium');
+    assert.equal(r.json.creditsHeld, 6);
+    assert.equal(r.json.creditsAvailable, 4);
+    let b = await balance('q29-top');
+    assert.equal(b.credits, 10, 'authorize deducts nothing');
+    assert.equal(b.creditsHeld, 6);
+    assert.equal(b.creditsAvailable, 4);
+    const c = await post('/api/confirm-patch', 'q29-top', { authToken: r.json.authToken });
     assert.equal(c.status, 200, c.body);
-    b = await balance('q28-top');
-    assert.equal(b.credits, 3, 'confirm deducts exactly 2');
-    const c2 = await post('/api/confirm-patch', 'q28-top', { authToken: r.json.authToken });
+    b = await balance('q29-top');
+    assert.equal(b.credits, 4, 'confirm deducts exactly 6');
+    const c2 = await post('/api/confirm-patch', 'q29-top', { authToken: r.json.authToken });
     assert.equal(c2.status, 200, c2.body);
-    b = await balance('q28-top');
-    assert.equal(b.credits, 3, 'repeat confirm deducts nothing more');
+    b = await balance('q29-top');
+    assert.equal(b.credits, 4, 'repeat confirm deducts nothing more');
 });
 
-test('Q28-ONE-CREDIT: premium with 1 credit cannot authorize top (402), normal method still 1', async () => {
-    makePremium(ensureUser('q28-one', 1));
-    const r = await post('/api/authorize-patch', 'q28-one', { ...TOP, requestId: 'q28-one-1' });
+test('Q29-TIERS: har darja sahi credits hold karta hai, release (Cancel) free hai', async () => {
+    const tiers = [
+        ['kammal-method-5', 1, 'Fast 720p', false],
+        ['kammal-method-2', 2, '1080p 60fps', true],
+        ['kammal-method-3', 3, '2K 60fps', true],
+        ['kammal-method-4', 5, '4K 60fps', true],
+        ['kammal-method-7', 6, 'Premium', true]
+    ];
+    for (const [methodId, cost, quality, premium] of tiers) {
+        const username = `q29-tier-${cost}`;
+        const u = ensureUser(username, 20);
+        if (premium) makePremium(u); else makeFree(u);
+        const r = await post('/api/authorize-patch', username, { methodId, fileSizeBytes: 1024, requestId: `${username}-1` });
+        assert.equal(r.status, 200, `${methodId}: ${r.body}`);
+        assert.equal(r.json.creditCost, cost, methodId);
+        assert.equal(r.json.quality, quality, methodId);
+        assert.equal(r.json.creditsHeld, cost, methodId);
+        assert.equal(r.json.creditsAvailable, 20 - cost, methodId);
+        await release(username, r.json.authToken);
+        const b = await balance(username);
+        assert.equal(b.credits, 20, `${methodId} release par credit nahi kata`);
+        assert.equal(b.creditsHeld, 0, methodId);
+        assert.equal(b.creditsAvailable, 20, methodId);
+    }
+});
+
+test('Q29-INSUFFICIENT: 5 credits par top (6) clear 402, 4K darja (5) chal jata hai', async () => {
+    makePremium(ensureUser('q29-five', 5));
+    const r = await post('/api/authorize-patch', 'q29-five', { ...TOP, requestId: 'q29-five-1' });
     assert.equal(r.status, 402, r.body);
-    const ok = await post('/api/authorize-patch', 'q28-one', { methodId: 'kammal-method-3', fileSizeBytes: 1024, requestId: 'q28-one-2' });
+    assert.equal(r.json.code, 'INSUFFICIENT_CREDITS');
+    assert.equal(r.json.creditCost, 6);
+    assert.equal(r.json.creditsAvailable, 5);
+    assert.match(r.json.error, /6 credits chahiye/);
+    const ok = await post('/api/authorize-patch', 'q29-five', { methodId: 'kammal-method-4', fileSizeBytes: 1024, requestId: 'q29-five-2' });
     assert.equal(ok.status, 200, ok.body);
-    assert.equal(ok.json.creditCost, 1);
-    assert.equal(ok.json.quality, '4K');
-    const c = await post('/api/confirm-patch', 'q28-one', { authToken: ok.json.authToken });
+    assert.equal(ok.json.creditCost, 5);
+    const c = await post('/api/confirm-patch', 'q29-five', { authToken: ok.json.authToken });
     assert.equal(c.status, 200, c.body);
-    const b = await balance('q28-one');
-    assert.equal(b.credits, 0, 'normal method deducts exactly 1');
+    const b = await balance('q29-five');
+    assert.equal(b.credits, 0, '4K darja exactly 5 deduct karta hai');
 });
 
-test('Q28-TRIAL: trial user top method 403 NEEDS_PRO, no hold minted', async () => {
-    const u = ensureUser('q28-trial', 10);
-    u.isPro = true; u.proPlan = 'trial';
+test('Q29-TRIAL: trial user top + premium darjay 403 NEEDS_PRO, no hold minted', async () => {
+    const u = ensureUser('q29-trial', 20);
+    u.isPro = true; u.proPlan = 'trial'; u.planExpiryDate = null;
     const before = authRows.length;
-    const r = await post('/api/authorize-patch', 'q28-trial', { ...TOP, requestId: 'q28-trial-1' });
-    assert.equal(r.status, 403, r.body);
+    for (const methodId of ['kammal-method-7', 'kammal-method-2']) {
+        const r = await post('/api/authorize-patch', 'q29-trial', { methodId, fileSizeBytes: 1024, requestId: `q29-trial-${methodId}` });
+        assert.equal(r.status, 403, r.body);
+        assert.equal(r.json.code, 'NEEDS_PRO');
+    }
     assert.equal(authRows.length, before);
+    // Free darja trial par bhi chalta hai.
+    const ok = await post('/api/authorize-patch', 'q29-trial', { methodId: 'kammal-method-5', fileSizeBytes: 1024, requestId: 'q29-trial-free' });
+    assert.equal(ok.status, 200, ok.body);
+    await release('q29-trial', ok.json.authToken);
 });
 
-test('Q28-HOLD-BLOCKS: 2 credits, top hold blocks second authorize', async () => {
-    makePremium(ensureUser('q28-block', 2));
-    const first = await post('/api/authorize-patch', 'q28-block', { ...TOP, requestId: 'q28-block-1' });
+test('Q29-HOLD-BLOCKS: 6 credits, top hold doosra authorize rokta hai; release ke baad free', async () => {
+    makePremium(ensureUser('q29-block', 6));
+    const first = await post('/api/authorize-patch', 'q29-block', { ...TOP, requestId: 'q29-block-1' });
     assert.equal(first.status, 200, first.body);
-    const second = await post('/api/authorize-patch', 'q28-block', { methodId: 'kammal-method-5', fileSizeBytes: 1024, requestId: 'q28-block-2' });
+    const second = await post('/api/authorize-patch', 'q29-block', { methodId: 'kammal-method-5', fileSizeBytes: 1024, requestId: 'q29-block-2' });
     assert.equal(second.status, 402, second.body);
+    await release('q29-block', first.json.authToken);
+    const third = await post('/api/authorize-patch', 'q29-block', { methodId: 'kammal-method-5', fileSizeBytes: 1024, requestId: 'q29-block-3' });
+    assert.equal(third.status, 200, third.body);
+    await release('q29-block', third.json.authToken);
+    const b = await balance('q29-block');
+    assert.equal(b.credits, 6, 'Cancel/release par kuch nahi kata');
 });
 
-test('M8-FREE: free user Method 8 authorize hold 1, confirm deducts exactly 1', async () => {
-    const u = ensureUser('m8-free', 3);
-    u.isPro = false; u.proPlan = 'free';
-    const r = await post('/api/authorize-patch', 'm8-free', { methodId: 'kammal-method-8', fileSizeBytes: 1024, requestId: 'm8-free-1' });
+test('Q29-LEGACY: purane ids naye darjon par authorize hote hain, unknown reject', async () => {
+    makePremium(ensureUser('q29-legacy', 20));
+    const cases = [
+        ['patchWtmUnknownDuration', 2, '1080p 60fps'],
+        ['kammal-method-1', 2, '1080p 60fps'],
+        ['patchLodTikV7', 5, '4K 60fps'],
+        ['kammal-method-6', 5, '4K 60fps'],
+        ['patchZeroMethod', 5, '4K 60fps'],
+        ['kammal-ios-method-1', 5, '4K 60fps']
+    ];
+    for (const [methodId, cost, quality] of cases) {
+        const r = await post('/api/authorize-patch', 'q29-legacy', { methodId, fileSizeBytes: 1024, requestId: `q29-legacy-${methodId}` });
+        assert.equal(r.status, 200, `${methodId}: ${r.body}`);
+        assert.equal(r.json.creditCost, cost, methodId);
+        assert.equal(r.json.quality, quality, methodId);
+        await release('q29-legacy', r.json.authToken);
+    }
+    const unknown = await post('/api/authorize-patch', 'q29-legacy', { methodId: 'madeUpMethod', fileSizeBytes: 1024, requestId: 'q29-legacy-unknown' });
+    assert.equal(unknown.status, 400, unknown.body);
+    assert.equal(unknown.json.code, 'UNKNOWN_METHOD');
+});
+
+test('Q29-LEGACY-FREE: free user legacy Method 8 = Fast 720p, hold 1, confirm 1', async () => {
+    makeFree(ensureUser('q29-m8', 3));
+    const r = await post('/api/authorize-patch', 'q29-m8', { methodId: 'kammal-method-8', fileSizeBytes: 1024, requestId: 'q29-m8-1' });
     assert.equal(r.status, 200, r.body);
     assert.equal(r.json.creditCost, 1);
+    assert.equal(r.json.quality, 'Fast 720p');
     assert.equal(r.json.creditsHeld, 1);
-    const c = await post('/api/confirm-patch', 'm8-free', { authToken: r.json.authToken });
+    const c = await post('/api/confirm-patch', 'q29-m8', { authToken: r.json.authToken });
     assert.equal(c.status, 200, c.body);
-    const b = await balance('m8-free');
-    assert.equal(b.credits, 2, 'Method 8 deducts exactly 1');
+    const b = await balance('q29-m8');
+    assert.equal(b.credits, 2);
 });

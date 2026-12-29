@@ -18,7 +18,9 @@ const { rateLimit } = require('../middleware/rateLimit');
 const { requireAdminAuth } = require('../middleware/auth');
 const { checkDeviceBan } = require('../middleware/deviceBan');
 const { authenticateWebUser } = require('../middleware/webAuth');
+const { authenticateUser } = require('../middleware/auth');
 const { createWebAuthHandlers } = require('../controllers/webAuthController');
+const userProfileController = require('../controllers/userProfileController');
 
 const webRegisterRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many registrations. Try again in a minute.' });
 const webLoginRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, message: 'Too many login attempts. Try again in a minute.' });
@@ -40,6 +42,11 @@ const h = createWebAuthHandlers();
 router.post('/register', webRegisterRateLimit, checkDeviceBan, h.register);
 router.post('/login', webLoginRateLimit, webLoginUserRateLimit, checkDeviceBan, h.login);
 router.get('/me', authenticateWebUser, h.getMe);
+// AUTO-DOWNLOAD SETTING (2026-12-29): exact frontend contract path
+// /api/web/me/settings, lekin identity APP/PWA user hai (Bearer JWT
+// ya kamaal_access cookie) — WebUser nahi. Cookie mode mein global
+// CSRF guard (app.js) X-CSRF-Token mangta hai; Bearer skip karta hai.
+router.patch('/me/settings', authenticateUser, userProfileController.updateMySettings);
 router.get('/admin/users', requireAdminAuth, h.listWebUsers);
 router.patch('/admin/users/:id', requireAdminAuth, h.updateWebUser);
 router.delete('/admin/users/:id', requireAdminAuth, h.deleteWebUser);

@@ -91,6 +91,48 @@ async function updateMyProfile(req, res) {
     }
 }
 
+// PATCH /api/web/me/settings { autoDownload: boolean } — auto-download
+// setting server-side save (2026-12-29). Route web namespace mein hai
+// (frontend contract), lekin identity APP user hai (Bearer JWT ya
+// PWA access cookie; cookie mode mein global CSRF guard lagta hai,
+// Bearer mode skip karta hai — maujooda rules). WebUser is se alag hai.
+async function updateMySettings(req, res) {
+    await connectToDatabase();
+    if (!isDbConnected()) {
+        return res.status(503).json({ success: false, error: 'Database offline.' });
+    }
+    const username = req.user?.username;
+    if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+    const body = req.body || {};
+    if (typeof body.autoDownload !== 'boolean') {
+        return res.status(400).json({ success: false, error: 'autoDownload must be true or false.' });
+    }
+    try {
+        const existing = await User.findOne({ username });
+        if (!existing) return res.status(404).json({ success: false, error: 'User not found.' });
+        if (existing.status === 'banned') {
+            return res.status(403).json({ success: false, error: 'Account banned.' });
+        }
+        const updated = await User.findOneAndUpdate(
+            { username },
+            { $set: { autoDownload: body.autoDownload } },
+            { new: true }
+        );
+        if (!updated) return res.status(404).json({ success: false, error: 'User not found.' });
+        const user = toSafeUser(updated);
+        if (user) delete user.token;
+        return res.json({
+            success: true,
+            autoDownload: updated.autoDownload === true,
+            settings: { autoDownload: updated.autoDownload === true },
+            user
+        });
+    } catch (e) {
+        return serverError(res, e);
+    }
+}
+
 // GET /api/my/transactions — the caller's own credit ledger rows.
 // Safe fields only: no adminUser internals, no other user's rows.
 async function getMyTransactions(req, res) {
@@ -161,4 +203,4 @@ async function getMyDevices(req, res) {
     }
 }
 
-module.exports = { updateMyProfile, getMyTransactions, getMyDevices };
+module.exports = { updateMyProfile, updateMySettings, getMyTransactions, getMyDevices };

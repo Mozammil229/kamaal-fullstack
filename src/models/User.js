@@ -8,6 +8,11 @@ const UserSchema = new mongoose.Schema({
     // PHASE B — Kamal ID (masked display ID, safe to show) + language pref.
     displayKamalId: { type: String, default: '' },
     preferredLanguage: { type: String, enum: ['en', 'ur', 'pa'], default: 'en' },
+    // AUTO-DOWNLOAD SETTING (2026-12-29 user order): patch ke baad
+    // output khud download ho ya nahi — server-side save taake har
+    // device/browser par wahi setting mile. Default OFF; legacy rows
+    // mein field nahi hota, readers false samajhte hain.
+    autoDownload: { type: Boolean, default: false },
     // SECURITY: never returned by default — must be explicitly selected.
     passwordHash: { type: String, required: true, select: false },
     // ANTIGRAVITY LOGIN (2026-12-02): true only for accounts CREATED via

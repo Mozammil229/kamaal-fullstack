@@ -164,7 +164,9 @@ describe('B6 rejected TID resubmit owner-only + B3 authorize gates', () => {
 
     it('authorize-patch rejects an OFF method sent via alias/whitespace', async () => {
         const AppConfig = require('../src/models/AppConfig');
-        await User.create({ username: 'off_user', passwordHash: 'x', credits: 5 });
+        // Premium user: legacy Method 1 ab 1080p premium darja hai,
+        // METHOD_OFF check premium gate ke baad aata hai (2026-12-29).
+        await User.create({ username: 'off_user', passwordHash: 'x', credits: 5, isPro: true, proPlan: 'lifetime' });
         await AppConfig.findOneAndUpdate(
             { key: 'global_config' },
             { $set: { 'patchMethods.disabledIds': ['patchWtmUnknownDuration'] } },

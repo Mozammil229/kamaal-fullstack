@@ -369,7 +369,7 @@ describe('web admin handlers', () => {
 // --- (e) Route table + app boot smoke ----------------------------------------
 
 describe('web routes mounting', () => {
-    it('webRoutes exposes exactly the six web endpoints', () => {
+    it('webRoutes exposes exactly the seven web endpoints (2026-12-29: + PATCH /me/settings autoDownload)', () => {
         const router = require('../src/routes/webRoutes');
         const found = [];
         for (const layer of router.stack) {
@@ -382,6 +382,7 @@ describe('web routes mounting', () => {
             'GET /admin/users',
             'GET /me',
             'PATCH /admin/users/:id',
+            'PATCH /me/settings',
             'POST /login',
             'POST /register'
         ].sort());

@@ -13,15 +13,21 @@
 //     family.
 //   - Double-submit CSRF token in cookie `kamaal_csrf` (NOT httpOnly,
 //     Path=/), checked by src/middleware/csrfGuard.js.
-// NO token value is returned in a response body by default, and NO token
-// value is ever logged. EXCEPTION (2026-12-25, iPhone Safari session fix):
-// a client that explicitly sends tokenMode:'bearer' (body) or header
-// X-Kamaal-Token-Mode: bearer gets the access+refresh pair in the body,
-// because Safari ITP blocks the cross-site cookies outright
-// (kammal.groups.id -> *.vercel.app) and the session died every visit.
-// Same rotating refresh family, same reuse detection, same 15m/30d TTLs;
-// only the transport differs. Cookies are still set as well. The stored Android token (User.token) is stripped from
-// the PWA login/refresh user object — the web client must never see it.
+// NO token value is ever logged. Login/refresh bodies carry `token`:
+// the same 30-day bearer JWT app/Google login returns (2026-12-29
+// session-save fix — frontend audit: setUser callback bina token ke
+// localStorage bearer hata deta tha, aur cross-site cookie block honay
+// par session toot jata tha; ab har login/refresh par token milta hai
+// taake localStorage session cookie ke baghair bhi chale). Ye naya
+// mint hota hai — stored Android token (User.token) overwrite NAHI
+// hota aur user object se stripped rehta hai.
+// EXCEPTION pair (2026-12-25, iPhone Safari session fix): a client
+// that explicitly sends tokenMode:'bearer' (body) or header
+// X-Kamaal-Token-Mode: bearer ALSO gets the access+refresh pair in
+// the body, because Safari ITP blocks the cross-site cookies outright
+// (kammal.groups.id -> *.vercel.app). Same rotating refresh family,
+// same reuse detection; access 15m, refresh kam az kam 90 din
+// rotating. Cookies are still set as well.
 //
 // Handlers are built by createPwaAuthHandlers(deps) so tests can inject a
 // stub model + stub DB gate (same pattern as webAuthController). The routes
@@ -54,8 +60,16 @@ function accessTtlMinutes() {
 }
 
 function refreshTtlDays() {
+    // Kam az kam 90 din (2026-12-29) — env/config jo bhi ho.
     const n = Number(require('../config/env').PWA_REFRESH_TTL_DAYS);
-    return Number.isFinite(n) && n > 0 ? n : 30;
+    return Number.isFinite(n) && n > 90 ? n : 90;
+}
+
+// 30-day bearer JWT, bilkul app/Google login wala (authController
+// generateToken). Sirf mint hota hai, User.token par save NAHI hota —
+// Android stored token untouched rehta hai.
+function bearerTokenFor(user) {
+    return authController.generateToken(user.username);
 }
 
 function wantsBodyTokens(req) {
@@ -201,7 +215,7 @@ function createPwaAuthHandlers(deps = {}) {
             await UserModel.updateOne({ _id: user._id }, { $set: set });
 
             const pair = await issueSession(res, req, user, crypto.randomUUID());
-            const body = { success: true, user: toSafePwaUser(user) };
+            const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
             if (wantsBodyTokens(req)) Object.assign(body, pair);
             return res.json(body);
         } catch (e) {
@@ -245,7 +259,7 @@ function createPwaAuthHandlers(deps = {}) {
                         const user = await UserModel.findById(row.userId);
                         if (user && user.status !== 'banned') {
                             const pair = await issueSession(res, req, user, row.familyId);
-                            const body = { success: true, user: toSafePwaUser(user) };
+                            const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
                             if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
                             return res.json(body);
                         }
@@ -287,7 +301,7 @@ function createPwaAuthHandlers(deps = {}) {
                 const rotatedAt = fresh && fresh.revokedAt ? new Date(fresh.revokedAt).getTime() : 0;
                 if (fresh && fresh.replacedByHash && rotatedAt && Date.now() - rotatedAt <= 30 * 1000) {
                     const pair = await issueSession(res, req, user, row.familyId);
-                    const body = { success: true, user: toSafePwaUser(user) };
+                    const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
                     if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
                     return res.json(body);
                 }
@@ -309,7 +323,7 @@ function createPwaAuthHandlers(deps = {}) {
             const csrfValue = crypto.randomBytes(32).toString('hex');
             const accessToken = signAccessToken(user);
             setSessionCookies(res, req, accessToken, newValue, csrfValue);
-            const body = { success: true, user: toSafePwaUser(user) };
+            const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
             if (wantsBodyTokens(req) || presentedInfo.viaBody) {
                 body.accessToken = accessToken;
                 body.refreshToken = newValue;
@@ -374,7 +388,7 @@ function createPwaAuthHandlers(deps = {}) {
     // checks as authenticateUser: revocation, jwt.verify, pwa-access typ
     // for cookie tokens), then a REFRESH-COOKIE fallback. The access token
     // lives only 15 min, so after 15 idle minutes a plain logout 401d and
-    // the 30-day refresh row survived. A live refresh row proves the
+    // the long-lived refresh row survived. A live refresh row proves the
     // session just as well for the narrow purpose of killing it: if the
     // access token is expired/invalid BUT a valid refresh cookie is
     // present, the logout still revokes and clears cookies with 200.
