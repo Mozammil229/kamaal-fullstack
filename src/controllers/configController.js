@@ -83,9 +83,9 @@ async function getActiveConfig() {
         // kar do. Stored admin setting aik hi bar badli jati hai —
         // nishan lag jaye to admin baad mein jo model chahay rakh
         // sakta hai, migration dobara nahi chalegi.
-        if (conf && conf.currentModel === 'gemini-3.6-flash' && !conf.modelLiteMigrated20261231) {
+        if (conf && conf.currentModel !== 'gemini-3.5-flash-lite' && !conf.modelLiteMigrated20261231) {
             const migrated = await AppConfig.findOneAndUpdate(
-                { key: 'global_config', currentModel: 'gemini-3.6-flash', modelLiteMigrated20261231: { $ne: true } },
+                { key: 'global_config', modelLiteMigrated20261231: { $ne: true } },
                 { $set: { currentModel: 'gemini-3.5-flash-lite', modelLiteMigrated20261231: true } },
                 { new: true }
             );
