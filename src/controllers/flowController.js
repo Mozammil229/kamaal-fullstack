@@ -94,7 +94,7 @@ function createGenerateFlowHandler(deps) {
             }
         }
 
-        const modelToUse = (conf && conf.currentModel) || 'gemini-3.6-flash';
+        const modelToUse = (conf && conf.currentModel) || 'gemini-3.5-flash-lite';
         let reply;
         try {
             // Server-built system prompt (the client never supplies it).

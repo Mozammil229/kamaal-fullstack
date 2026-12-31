@@ -167,7 +167,7 @@ async function chat(req, res) {
     // its instruction is a machine contract (JSON), not a persona.
     if (!isStructured) effectivePrompt = appendIdentity(effectivePrompt);
 
-    const modelToUse = conf?.currentModel || 'gemini-3.6-flash';
+    const modelToUse = conf?.currentModel || 'gemini-3.5-flash-lite';
     const t0 = Date.now();
     try {
         // PHASE H: multi-provider free fallback chain — Groq -> Gemini pool
@@ -226,7 +226,7 @@ async function getSystemPrompt(req, res) {
             success: true,
             systemPrompt: conf?.systemPrompt,
             liveInstructions: conf?.liveInstructions || '',
-            currentModel: conf?.currentModel || 'gemini-3.6-flash',
+            currentModel: conf?.currentModel || 'gemini-3.5-flash-lite',
             featureFlags: conf?.featureFlags
         });
     } catch (e) {

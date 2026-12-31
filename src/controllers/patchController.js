@@ -185,6 +185,15 @@ async function requestRecipe(req, res) {
             }
             // NO modifyCredits, NO stats inc in this branch — the hold
             // stays live (used:false) until confirm-patch commits it.
+        } else if (purposeRow && purposeRow.offerFree === true) {
+            // NEW YEAR OFFER legacy recipe: credit nahi katega, roz
+            // count confirm walay atomic rastay se hi barhega.
+            const { _commitHold } = require('./creditController');
+            const offerResult = await _commitHold(username, authToken.trim(), 'patch');
+            if (offerResult.outcome !== 'offer' && offerResult.outcome !== 'already') {
+                return res.status(409).json({ success: false, error: 'Aaj ki 2 free video ho gayi hain. Agli patch par credits lagenge.' });
+            }
+            legacyPaid = false;
         } else {
             // P-1b (D-12c) — COMMIT the hold (legacy path): atomically
             // consume the live authorization, then deduct 1. The flip

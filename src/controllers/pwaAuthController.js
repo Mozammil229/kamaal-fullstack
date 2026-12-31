@@ -40,6 +40,7 @@ const { connectToDatabase, isDbConnected } = require('../config/db');
 const DefaultUser = require('../models/User');
 const DefaultRefreshToken = require('../models/RefreshToken');
 const authController = require('./authController');
+const { deviceFromRequest, linkDevice, unlinkDevice } = require('../services/deviceSession');
 const { revokeToken } = require('../middleware/auth');
 const {
     ACCESS_COOKIE,
@@ -130,7 +131,7 @@ function createPwaAuthHandlers(deps = {}) {
     const RefreshTokenModel = deps.RefreshTokenModel || DefaultRefreshToken;
     const db = deps.db || { connect: connectToDatabase, isConnected: isDbConnected };
 
-    async function issueSession(res, req, user, familyId) {
+    async function issueSession(res, req, user, familyId, deviceHash = '') {
         const refreshValue = crypto.randomBytes(32).toString('hex');
         const csrfValue = crypto.randomBytes(32).toString('hex');
         const accessToken = signAccessToken(user);
@@ -139,6 +140,7 @@ function createPwaAuthHandlers(deps = {}) {
             tokenHash: sha256Hex(refreshValue),
             userId: user._id,
             familyId,
+            deviceHash: deviceHash || '',
             expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
             revokedAt: null,
             replacedByHash: null,
@@ -214,8 +216,13 @@ function createPwaAuthHandlers(deps = {}) {
             if (migrate) set.passwordHash = authController.hashPassword(plainPassword);
             await UserModel.updateOne({ _id: user._id }, { $set: set });
 
-            const pair = await issueSession(res, req, user, crypto.randomUUID());
-            const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
+            const device = deviceFromRequest(req);
+            const familyId = crypto.randomUUID();
+            const pair = await issueSession(res, req, user, familyId, device.deviceHash);
+            // Device server par user se link (best-effort: link fail
+            // ho to login nahi rukta, refresh phir bhi device-bound hai).
+            try { await linkDevice(user, device, familyId); } catch (_) {}
+            const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user), deviceLinked: !!device.deviceHash };
             if (wantsBodyTokens(req)) Object.assign(body, pair);
             return res.json(body);
         } catch (e) {
@@ -241,6 +248,22 @@ function createPwaAuthHandlers(deps = {}) {
             if (!row || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) {
                 return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
             }
+            // DEVICE MEL (2026-12-31): refresh family jis device se
+            // juri hai, wahi device hona chahiye. Device ID gayab ya
+            // badli hui (chherchhar ka shak) to poora session rok kar
+            // dobara login — saada message, raw error nahi. Legacy
+            // row (deviceHash khali) par pehli device link ho jati hai.
+            const device = deviceFromRequest(req);
+            if (row.deviceHash && device.deviceHash !== row.deviceHash) {
+                await RefreshTokenModel.updateMany(
+                    { familyId: row.familyId },
+                    { $set: { revokedAt: new Date() } }
+                );
+                try { await unlinkDevice(row.deviceHash, row.userId); } catch (_) {}
+                clearSessionCookies(res, req);
+                return res.status(401).json({ success: false, error: 'Dobara sign in karen.', code: 'DEVICE_MISMATCH' });
+            }
+            const boundDeviceHash = row.deviceHash || device.deviceHash || '';
             // REUSE DETECTED: this token was already rotated away.
             // GRACE WINDOW (2026-12-26 race fix): two tabs of the SAME
             // session refreshing together both present the old token; the
@@ -258,7 +281,7 @@ function createPwaAuthHandlers(deps = {}) {
                     if (successorLive) {
                         const user = await UserModel.findById(row.userId);
                         if (user && user.status !== 'banned') {
-                            const pair = await issueSession(res, req, user, row.familyId);
+                            const pair = await issueSession(res, req, user, row.familyId, boundDeviceHash);
                             const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
                             if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
                             return res.json(body);
@@ -300,7 +323,7 @@ function createPwaAuthHandlers(deps = {}) {
                 const fresh = await RefreshTokenModel.findOne({ tokenHash: oldHash });
                 const rotatedAt = fresh && fresh.revokedAt ? new Date(fresh.revokedAt).getTime() : 0;
                 if (fresh && fresh.replacedByHash && rotatedAt && Date.now() - rotatedAt <= 30 * 1000) {
-                    const pair = await issueSession(res, req, user, row.familyId);
+                    const pair = await issueSession(res, req, user, row.familyId, boundDeviceHash);
                     const body = { success: true, token: bearerTokenFor(user), user: toSafePwaUser(user) };
                     if (wantsBodyTokens(req) || presentedInfo.viaBody) Object.assign(body, pair);
                     return res.json(body);
@@ -315,11 +338,13 @@ function createPwaAuthHandlers(deps = {}) {
                 tokenHash: newHash,
                 userId: row.userId,
                 familyId: row.familyId,
+                deviceHash: boundDeviceHash,
                 expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
                 revokedAt: null,
                 replacedByHash: null,
                 createdAt: now
             });
+            try { await linkDevice(user, device, row.familyId); } catch (_) {}
             const csrfValue = crypto.randomBytes(32).toString('hex');
             const accessToken = signAccessToken(user);
             setSessionCookies(res, req, accessToken, newValue, csrfValue);
@@ -469,7 +494,10 @@ function createPwaAuthHandlers(deps = {}) {
             if (user.status === 'banned') {
                 return res.status(403).json({ success: false, error: 'Account banned.' });
             }
-            await issueSession(res, req, user, crypto.randomUUID());
+            const device = deviceFromRequest(req);
+            const familyId = crypto.randomUUID();
+            await issueSession(res, req, user, familyId, device.deviceHash);
+            try { await linkDevice(user, device, familyId); } catch (_) {}
             // Kill the legacy token AFTER the new session is issued, so a
             // failure above never strands the user logged-out.
             await revokeToken(legacyToken, 'pwa_exchange');
@@ -486,10 +514,13 @@ function createPwaAuthHandlers(deps = {}) {
         try {
             const presented = presentedRefreshToken(req).value;
             if (presented) {
+                const row = await RefreshTokenModel.findOne({ tokenHash: sha256Hex(presented) });
                 await RefreshTokenModel.updateOne(
                     { tokenHash: sha256Hex(presented) },
                     { $set: { revokedAt: new Date() } }
                 );
+                // Logout par device unlink.
+                try { await unlinkDevice((row && row.deviceHash) || deviceFromRequest(req).deviceHash, row && row.userId); } catch (_) {}
             }
             const access = currentAccessToken(req);
             if (access) await revokeToken(access, 'pwa_logout');
@@ -539,16 +570,20 @@ async function issueSessionForUser(res, req, user) {
     const refreshValue = crypto.randomBytes(32).toString('hex');
     const csrfValue = crypto.randomBytes(32).toString('hex');
     const now = new Date();
+    const device = deviceFromRequest(req);
+    const familyId = crypto.randomUUID();
     await DefaultRefreshToken.create({
         tokenHash: sha256Hex(refreshValue),
         userId: user._id,
-        familyId: crypto.randomUUID(),
+        familyId,
+        deviceHash: device.deviceHash || '',
         expiresAt: new Date(now.getTime() + refreshTtlDays() * 24 * 60 * 60 * 1000),
         revokedAt: null,
         replacedByHash: null,
         createdAt: now
     });
     setSessionCookies(res, req, signAccessToken(user), refreshValue, csrfValue);
+    try { await linkDevice(user, device, familyId); } catch (_) {}
 }
 
 module.exports = {

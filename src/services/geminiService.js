@@ -45,7 +45,7 @@ async function generateWithKeys(keys, message, systemInstruction, modelName = 'g
     // models.list still shows them), which broke chat deterministically.
     // Order: the configured model first, then the current working ids,
     // then the moving alias so a future retirement self-heals.
-    const modelsToTry = Array.from(new Set([modelName, 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest']));
+    const modelsToTry = Array.from(new Set([modelName, 'gemini-3.5-flash-lite', 'gemini-flash-latest']));
     let lastError = null;
     const attemptErrors = [];
 

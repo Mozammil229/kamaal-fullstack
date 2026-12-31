@@ -39,6 +39,8 @@ async function getPromoStatus(req, res) {
             claimedToday: false,
             credits: null,
             expiresAt: null,
+            // NEW YEAR OFFER (2026-12-31): banner server haalat se.
+            newYearOffer: require('../services/newYearOffer').offerState(),
         };
         const username = req.user?.username;
         if (username) {
@@ -46,6 +48,13 @@ async function getPromoStatus(req, res) {
             const u = await User.findOne({ username })
                 .select('credits promoClaimDate promoExpiresAt').lean();
             if (u) {
+                const full = await User.findOne({ username }).select('newYearOfferDate newYearOfferUsed').lean();
+                out.newYearOffer = {
+                    ...out.newYearOffer,
+                    usedToday: require('../services/newYearOffer').offerUsedToday(full),
+                    remainingToday: out.newYearOffer.active
+                        ? Math.max(0, 2 - require('../services/newYearOffer').offerUsedToday(full)) : 0,
+                };
                 out.claimedToday = u.promoClaimDate === pktDateString();
                 out.credits = u.credits;
                 out.expiresAt = u.promoExpiresAt || null;

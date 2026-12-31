@@ -24,7 +24,15 @@ const DeviceSchema = new mongoose.Schema({
     // command mil sakta hai ya nahi. Default band; user khud on kare.
     relayEnabled: { type: Boolean, default: false },
     // P8 D18 Lost Phone consent (default OFF, wajah screen app mein).
-    lostEnabled: { type: Boolean, default: false }
+    lostEnabled: { type: Boolean, default: false },
+    // DEVICE SESSION (2026-12-31): PWA linked device nishaniyan.
+    platform: { type: String, default: '' },
+    userAgent: { type: String, default: '' },
+    screen: { type: String, default: '' },
+    linkedVia: { type: String, default: '' },
+    sessionFamilyId: { type: String, default: '', index: true },
+    lastLoginAt: { type: Date, default: null },
+    revokedAt: { type: Date, default: null }
 });
 
 module.exports = mongoose.models.Device || mongoose.model('Device', DeviceSchema);

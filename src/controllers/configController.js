@@ -52,7 +52,7 @@ let localConfig = {
     // the same rule even when this field is empty.
     liveInstructions: 'Jawab hamesha 1 se 6 short lines mein do, dostana aur seedha — bina soche hue dikhaye, bina lambi tafseel ke.',
     // v91 (BugHunter DB P2-23): the retired gemini-2.5-flash was the default.
-    currentModel: 'gemini-3.6-flash',
+    currentModel: 'gemini-3.5-flash-lite',
     // Glass engine default (2026-12-06): mirror of AppConfig schema
     // default; admin-editable via updateConfig.
     defaultGlassEngine: 'liquid',
@@ -73,11 +73,24 @@ async function getActiveConfig() {
     if (isDbConnected()) {
         // v91 (BugHunter DB P1-9): atomic upsert — the old findOne + create
         // raced on cold starts (two invocations -> E11000 on the unique key).
-        const conf = await AppConfig.findOneAndUpdate(
+        let conf = await AppConfig.findOneAndUpdate(
             { key: 'global_config' },
             { $setOnInsert: localConfig },
             { upsert: true, new: true }
         );
+        // GEMINI QEEMAT (Mozammil faisla 2026-12-31): 1 Jan 2027 se
+        // gemini-3.6-flash double hai, default gemini-3.5-flash-lite
+        // kar do. Stored admin setting aik hi bar badli jati hai —
+        // nishan lag jaye to admin baad mein jo model chahay rakh
+        // sakta hai, migration dobara nahi chalegi.
+        if (conf && conf.currentModel === 'gemini-3.6-flash' && !conf.modelLiteMigrated20261231) {
+            const migrated = await AppConfig.findOneAndUpdate(
+                { key: 'global_config', currentModel: 'gemini-3.6-flash', modelLiteMigrated20261231: { $ne: true } },
+                { $set: { currentModel: 'gemini-3.5-flash-lite', modelLiteMigrated20261231: true } },
+                { new: true }
+            );
+            if (migrated) conf = migrated;
+        }
         return conf;
     }
     return localConfig;

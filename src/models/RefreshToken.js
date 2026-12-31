@@ -17,6 +17,9 @@ const RefreshTokenSchema = new mongoose.Schema({
     tokenHash: { type: String, required: true, unique: true, index: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     familyId: { type: String, required: true, index: true },
+    // DEVICE SESSION (2026-12-31): refresh family kis device se juri
+    // hai (raw ID ka SHA-256 hash). Khali = purani legacy row.
+    deviceHash: { type: String, default: '', index: true },
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
     replacedByHash: { type: String, default: null },

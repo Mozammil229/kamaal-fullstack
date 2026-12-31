@@ -50,7 +50,9 @@ async function getCredits(req, res) {
             isPro: effectivePremium(user) && isProActive(user),
             plan: user.proPlan,
             planLabel: premiumLabel(user),
-            planExpiry: user.planExpiry
+            planExpiry: user.planExpiry,
+            // NEW YEAR OFFER (2026-12-31): front sirf dikhaye, faisla server ka.
+            newYearOffer: await newYearOfferForUser(user)
         });
     } catch (e) {
         return serverError(res, e);
@@ -81,6 +83,27 @@ function vidvipTrialFreeRemaining(user) {
 
 function vidvipIsPro(user) {
     return effectivePremium(user) && isProActive(user);
+}
+
+// NEW YEAR OFFER (2026-12-31): 1-3 Jan 2027 PKT roz 2 free patch.
+async function newYearOfferForUser(user, now = new Date()) {
+    const { offerState, offerUsedToday, OFFER_DAILY_FREE } = require('../services/newYearOffer');
+    const state = offerState(now);
+    let used = offerUsedToday(user, now);
+    if (state.active && user && user.username) {
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        const live = await PatchAuthorization.countDocuments({
+            username: user.username, purpose: 'patch', offerFree: true,
+            offerDate: state.date, used: false, expiresAt: { $gt: now }
+        });
+        used += live;
+    }
+    return {
+        active: state.active, date: state.date, dates: state.dates,
+        dailyFree: OFFER_DAILY_FREE, title: state.title, message: state.message,
+        usedToday: Math.min(used, OFFER_DAILY_FREE),
+        remainingToday: state.active ? Math.max(0, OFFER_DAILY_FREE - used) : 0
+    };
 }
 
 // GET /api/vidvip/membership (Bearer) — aik hi sach Home/Profile ke
@@ -393,6 +416,10 @@ async function countLiveHolds(username) {
     const trialFreeLive = await PatchAuthorization.countDocuments({
         username, used: false, expiresAt: { $gt: now }, trialFree: true
     });
+    // NEW YEAR OFFER: offerFree hold bhi credit nahi rokta.
+    const offerFreeLive = await PatchAuthorization.countDocuments({
+        username, used: false, expiresAt: { $gt: now }, offerFree: true
+    });
     // Quality darjay (2026-12-29): hold row 1 hoti hai lekin credits
     // darjay jitne reserve hote hain (2/3/5/6) — held gin-ti mein har
     // row ke creditCost ka (cost-1) extra hissa shamil karo, warna
@@ -403,9 +430,14 @@ async function countLiveHolds(username) {
         const rows = await PatchAuthorization.countDocuments({
             username, used: false, expiresAt: { $gt: now }, creditCost: cost
         });
-        extraHeld += rows * (cost - 1);
+        const freeRows = await PatchAuthorization.countDocuments({
+            username, used: false, expiresAt: { $gt: now }, creditCost: cost, offerFree: true
+        }) + await PatchAuthorization.countDocuments({
+            username, used: false, expiresAt: { $gt: now }, creditCost: cost, trialFree: true
+        });
+        extraHeld += Math.max(0, rows - freeRows) * (cost - 1);
     }
-    return Math.max(0, total - trialFreeLive + extraHeld);
+    return Math.max(0, total - trialFreeLive - offerFreeLive + extraHeld);
 }
 
 function sleepMs(ms) {
@@ -647,7 +679,7 @@ async function authorizeHold(req, res, purpose) {
             // backstop: same-requestId row lock ke bahar land ho jaye
             // to wahi wapas karo (purpose exact match par), 500 kabhi
             // nahi; doosray purpose ki row 409 hai.
-            const mintAndRespond = async ({ trialFree, watermarkRequired, credits, creditsAvailable, creditsHeld }) => {
+            const mintAndRespond = async ({ trialFree, watermarkRequired, credits, creditsAvailable, creditsHeld, offerFree = false, offerDate = '', offerDeviceHash = '' }) => {
                 const authToken = crypto.randomBytes(24).toString('base64url');
                 let row;
                 try {
@@ -660,6 +692,9 @@ async function authorizeHold(req, res, purpose) {
                         purpose,
                         watermarkRequired: isVidvip ? watermarkRequired : false,
                         trialFree: isVidvip ? trialFree : false,
+                        offerFree: purpose === 'patch' ? offerFree === true : false,
+                        offerDate: purpose === 'patch' ? offerDate : '',
+                        offerDeviceHash: purpose === 'patch' ? offerDeviceHash : '',
                         fileSizeBytes: isVidvip ? vidvipFileSizeBytes : 0,
                         creditCost,
                         used: false,
@@ -687,7 +722,7 @@ async function authorizeHold(req, res, purpose) {
                     console.error('[authorize] auth record failed, no credit moved:', authErr.message);
                     return res.status(500).json({ success: false, authorized: false, error: 'Authorization could not be recorded. No credit was held — please try again.' });
                 }
-                return authorizeResponse(row || { token: authToken, trialFree, watermarkRequired }, credits, creditsAvailable, creditsHeld);
+                return authorizeResponse(row || { token: authToken, trialFree, watermarkRequired, offerFree }, credits, creditsAvailable, creditsHeld, offerFree ? { offerFree: true, newYearOffer: await newYearOfferForUser(user) } : {});
             };
 
             // Idempotent per requestId (v148, inside the mutex): parallel
@@ -710,6 +745,44 @@ async function authorizeHold(req, res, purpose) {
                         Math.max(0, (Number(user.credits) || 0) - held),
                         undefined, { idempotent: true }
                     );
+                }
+            }
+
+            // NEW YEAR OFFER (2026-12-31): offer dinon mein pehli 2
+            // patch FREE — credit hold bilkul nahi, balance 0 par bhi
+            // authorize hoga. Hadd do jagah: account roz 2, aur device
+            // roz 2 (naya account bana kar baar baar free na mile).
+            // Premium/file-size/method gates upar pehle hi lag chuke.
+            if (purpose === 'patch') {
+                const { offerState, offerUsedToday, hashDeviceId, OFFER_DAILY_FREE } = require('../services/newYearOffer');
+                const state = offerState();
+                if (state.active) {
+                    const liveOffer = await PatchAuthorization.countDocuments({
+                        username: target, purpose: 'patch', offerFree: true,
+                        offerDate: state.date, used: false, expiresAt: { $gt: new Date() }
+                    });
+                    const accountUsed = offerUsedToday(user) + liveOffer;
+                    const offerDeviceHash = hashDeviceId(req.body?.deviceId || req.headers['x-kamaal-device-id']);
+                    let deviceOk = true;
+                    if (offerDeviceHash) {
+                        const OfferDeviceClaim = require('../models/OfferDeviceClaim');
+                        const claim = await OfferDeviceClaim.findOne({ deviceHash: offerDeviceHash, date: state.date }).lean();
+                        const liveDeviceOffer = await PatchAuthorization.countDocuments({
+                            purpose: 'patch', offerFree: true, offerDate: state.date,
+                            offerDeviceHash, used: false, expiresAt: { $gt: new Date() }
+                        });
+                        deviceOk = ((claim && claim.used) || 0) + liveDeviceOffer < OFFER_DAILY_FREE;
+                    }
+                    if (accountUsed < OFFER_DAILY_FREE && deviceOk) {
+                        const held = await countLiveHolds(target);
+                        return await mintAndRespond({
+                            trialFree: false, watermarkRequired: false,
+                            offerFree: true, offerDate: state.date, offerDeviceHash,
+                            credits: user.credits,
+                            creditsAvailable: Math.max(0, (Number(user.credits) || 0) - held),
+                            creditsHeld: held
+                        });
+                    }
                 }
             }
 
@@ -970,6 +1043,83 @@ async function commitHold(username, authToken, purpose) {
         return { outcome: 'trial', user: updatedUser };
     }
 
+    // NEW YEAR OFFER commit: credit NAHI katega, sirf roz-wala
+    // count atomic +1 (max 2, PKT tareekh hold par likhi hai) aur
+    // device hadd bhi atomic. Claim tag stable hai — crash/repeat
+    // par wahi patch dobara count nahi hota.
+    async function commitOfferFree(row) {
+        const crypto = require('crypto');
+        const { OFFER_DAILY_FREE } = require('../services/newYearOffer');
+        const claimTag = crypto.createHash('sha256').update(`newyear-offer:${authToken}`).digest('hex').slice(0, 16);
+        const date = row.offerDate || '';
+        // Device hadd pehle atomic claim karo (naya account bhi yahi rukega).
+        if (row.offerDeviceHash) {
+            const OfferDeviceClaim = require('../models/OfferDeviceClaim');
+            const expiresAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+            let claimed = await OfferDeviceClaim.findOneAndUpdate(
+                { deviceHash: row.offerDeviceHash, date, used: { $lt: OFFER_DAILY_FREE }, claimTags: { $ne: claimTag } },
+                { $inc: { used: 1 }, $addToSet: { claimTags: claimTag }, $set: { expiresAt } },
+                { new: true }
+            );
+            if (!claimed) {
+                const prior = await OfferDeviceClaim.findOne({ deviceHash: row.offerDeviceHash, date }).lean();
+                if (prior && !(Array.isArray(prior.claimTags) && prior.claimTags.includes(claimTag))) {
+                    return { outcome: 'offer-exhausted', user: await User.findOne({ username }) };
+                }
+                if (!prior) try {
+                    claimed = await OfferDeviceClaim.create({
+                        deviceHash: row.offerDeviceHash, date, used: 1,
+                        claimTags: [claimTag], expiresAt
+                    });
+                } catch (e) {
+                    if (!e || e.code !== 11000) throw e;
+                    const existing = await OfferDeviceClaim.findOne({ deviceHash: row.offerDeviceHash, date }).lean();
+                    if (!(existing && Array.isArray(existing.claimTags) && existing.claimTags.includes(claimTag))) {
+                        return { outcome: 'offer-exhausted', user: await User.findOne({ username }) };
+                    }
+                }
+            }
+        }
+        // Account count: tareekh badli ho to count 1 se shuru, wahi
+        // tareekh ho to <2 guard ke saath +1. Dono atomic.
+        let updatedUser = await User.findOneAndUpdate(
+            { username, newYearOfferDate: date, newYearOfferUsed: { $lt: OFFER_DAILY_FREE }, newYearOfferClaimTags: { $ne: claimTag } },
+            { $inc: { newYearOfferUsed: 1, 'stats.videosPatched': 1 }, $addToSet: { newYearOfferClaimTags: claimTag } },
+            { new: true }
+        );
+        if (!updatedUser) {
+            updatedUser = await User.findOneAndUpdate(
+                { username, newYearOfferDate: { $ne: date }, newYearOfferClaimTags: { $ne: claimTag } },
+                { $set: { newYearOfferDate: date, newYearOfferUsed: 1 }, $inc: { 'stats.videosPatched': 1 }, $addToSet: { newYearOfferClaimTags: claimTag } },
+                { new: true }
+            );
+        }
+        if (!updatedUser) {
+            const fresh = await User.findOne({ username });
+            const tags = fresh && Array.isArray(fresh.newYearOfferClaimTags) ? fresh.newYearOfferClaimTags : [];
+            if (fresh && tags.includes(claimTag)) return { outcome: 'already', user: fresh };
+            return { outcome: 'offer-exhausted', user: fresh || null };
+        }
+        try {
+            await Transaction.create({
+                username, type: 'usage_deduct', creditsChange: 0,
+                newBalance: updatedUser.credits, plan: updatedUser.proPlan || '',
+                planExpiry: updatedUser.planExpiry || '',
+                description: 'New Year Offer free patch (1-3 Jan, no credit deducted)',
+                authTag: claimTag, adminUser: 'System'
+            });
+        } catch (txErr) {
+            console.error('[confirm] new year offer ledger row failed:', txErr.message);
+        }
+        try {
+            await PatchAuthorization.findOneAndUpdate(
+                { token: authToken, username, used: true },
+                { $set: { paidAt: new Date() } }, { new: true }
+            );
+        } catch (_) { /* recovery claim tag se hogi */ }
+        return { outcome: 'offer', user: updatedUser };
+    }
+
     const flipClaimAt = new Date();
     const flipped = await PatchAuthorization.findOneAndUpdate(
         { token: authToken, username, used: false, expiresAt: { $gt: new Date() } },
@@ -980,6 +1130,11 @@ async function commitHold(username, authToken, purpose) {
         if (!purposeMatches(flipped)) {
             await rollbackFlip();
             return { outcome: 'notfound' };
+        }
+        if (!isVidvip && !isLive && flipped.offerFree === true) {
+            const offerResult = await commitOfferFree(flipped);
+            if (offerResult.outcome === 'offer-exhausted') await rollbackFlip();
+            return offerResult;
         }
         if (isVidvip && flipped.trialFree === true) {
             const trialResult = await commitTrialFree();
@@ -1020,6 +1175,11 @@ async function commitHold(username, authToken, purpose) {
             { new: true }
         );
         if (!claimed) return { outcome: 'inflight' };
+        if (!isVidvip && !isLive && row.offerFree === true) {
+            const offerResult = await commitOfferFree(row);
+            if (offerResult.outcome === 'offer-exhausted') await rollbackFlip();
+            return offerResult;
+        }
         if (isVidvip && row.trialFree === true) {
             // Trial recovery: claim tag stable hai, count pehle land
             // ho chuka ho to commitTrialFree 'already' deta hai —
@@ -1079,7 +1239,7 @@ async function confirmHold(req, res, purpose) {
 
     try {
         const result = await commitHold(username, authToken, purpose);
-        if (result.outcome === 'paid' || result.outcome === 'trial') {
+        if (result.outcome === 'paid' || result.outcome === 'trial' || result.outcome === 'offer') {
             if (result.outcome === 'paid' && !isLive) {
                 try {
                     // Stats pehchan alag: vidvip export videosPatched
@@ -1101,6 +1261,7 @@ async function confirmHold(req, res, purpose) {
             return res.json({
                 success: true, confirmed: true,
                 ...(isLive ? { purpose: 'live_call' } : {}),
+                ...(result.outcome === 'offer' ? { offerFree: true, newYearOffer: await newYearOfferForUser(updatedUser) } : {}),
                 credits: updatedUser.credits, creditsRemaining: updatedUser.credits,
                 creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username))
             });
@@ -1119,6 +1280,9 @@ async function confirmHold(req, res, purpose) {
                 });
             }
             return res.json({ success: true, confirmed: true, alreadyConfirmed: true });
+        }
+        if (result.outcome === 'offer-exhausted') {
+            return res.status(409).json({ success: false, confirmed: false, error: 'Aaj ki 2 free video ho gayi hain. Agli patch par credits lagenge.' });
         }
         if (result.outcome === 'trial-exhausted') {
             return res.status(409).json({ success: false, confirmed: false, error: 'Vidvip trial free exports are already used.' });
@@ -1726,5 +1890,8 @@ module.exports = {
     PAYMENT_METHODS,
     // PAYMENT SCREENSHOT (2026-12-04): pure validator, exported for tests.
     validateScreenshotData,
-    SCREENSHOT_MAX_CHARS
+    SCREENSHOT_MAX_CHARS,
+    // NEW YEAR OFFER: patchController legacy recipe path ke liye.
+    _commitHold: commitHold,
+    _newYearOfferForUser: newYearOfferForUser
 };

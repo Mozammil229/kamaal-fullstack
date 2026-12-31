@@ -187,6 +187,9 @@ function toSafeAppUser(u) {
         source: 'app',
         registeredVia: u.registeredVia || '',
         autoDownload: u.autoDownload === true,
+        // DEVICE SESSION + NEW YEAR OFFER (2026-12-31)
+        linkedDevices: Number(u.linkedDevices) || 0,
+        newYearOfferUsedToday: require('../services/newYearOffer').offerUsedToday(u),
         // ADMIN USERS ENRICHMENT (2026-12-06): credits/plan/usage for
         // the Site Admin list. Read-only copies — credits logic and
         // hold/commit live in creditController/ledgerService, untouched.
@@ -337,8 +340,20 @@ function createWebAuthHandlers(deps = {}) {
                     console.error('[web-auth] payments enrichment skipped:', pe.message);
                 }
             }
+            // Linked devices gin-ti (hash kabhi nahi), best-effort.
+            try {
+                if (mongoose.connection.readyState === 1) {
+                    const Device = require('../models/Device');
+                    const counts = await Device.aggregate([
+                        { $match: { revokedAt: null, userId: { $ne: null } } },
+                        { $group: { _id: '$userId', n: { $sum: 1 } } }
+                    ]);
+                    const byId = new Map(counts.map((c) => [String(c._id), c.n]));
+                    for (const x of users) if (x.source === 'app') x.linkedDevices = byId.get(String(x.id)) || 0;
+                }
+            } catch (_) { /* gin-ti na mile to list phir bhi chalegi */ }
             users.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-            return res.json({ success: true, users, count: users.length });
+            return res.json({ success: true, users, count: users.length, newYearOffer: require('../services/newYearOffer').offerState() });
         } catch (e) {
             console.error('[web-auth] list error:', e.message);
             return res.status(500).json({ success: false, error: 'Could not list web users.' });

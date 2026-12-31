@@ -38,6 +38,12 @@ const patchAuthorizationSchema = new mongoose.Schema({
     // rows exactly as before.
     watermarkRequired: { type: Boolean, default: false },
     trialFree: { type: Boolean, default: false },
+    // NEW YEAR OFFER (2026-12-31): offerFree hold credit nahi rokta,
+    // confirm par roz-wala count barhta hai. offerDate PKT tareekh,
+    // offerDeviceHash abuse rokne ke liye (hash, raw ID nahi).
+    offerFree: { type: Boolean, default: false },
+    offerDate: { type: String, default: '' },
+    offerDeviceHash: { type: String, default: '' },
     fileSizeBytes: { type: Number, default: 0 },
     // Quality darjay (2026-12-29): hold kitne credits reserve karta
     // hai — darjay ke hisaab se 1/2/3/5/6. Legacy rows mein field

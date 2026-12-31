@@ -33,7 +33,7 @@ const {
 
 // Admin Login
 // 4A (M-P2-19): getUsers response allowlist (exported for the regression test).
-const USER_LIST_FIELDS = 'username name email phone deviceId credits creditsEarned tag isPro betaMember proPlan planExpiry planExpiryDate tier status banReason role referralCode referredBy autoDownload createdAt lastActiveAt';
+const USER_LIST_FIELDS = 'username name email phone deviceId credits creditsEarned tag isPro betaMember proPlan planExpiry planExpiryDate tier status banReason role referralCode referredBy autoDownload newYearOfferDate newYearOfferUsed createdAt lastActiveAt';
 
 // 4A (M-P1-04): fixed ~400ms delay on failed admin logins (constant-time:
 // the same delay runs whether the username or the password was wrong).
@@ -176,8 +176,23 @@ async function getUsers(req, res) {
             .lean();
 
         // Legacy rows mein autoDownload field nahi hota — default false.
-        const withSettings = users.map((u) => ({ ...u, autoDownload: u.autoDownload === true }));
-        return res.json({ success: true, count: withSettings.length, users: withSettings });
+        // DEVICE SESSION + NEW YEAR OFFER (2026-12-31): har user ki
+        // linked devices gin-ti (hash kabhi nahi) + aaj offer used.
+        const Device = require('../models/Device');
+        const { offerState, offerUsedToday } = require('../services/newYearOffer');
+        const deviceCounts = await Device.aggregate([
+            { $match: { userId: { $in: users.map((u) => u._id) }, revokedAt: null } },
+            { $group: { _id: '$userId', n: { $sum: 1 }, lastLoginAt: { $max: '$lastLoginAt' } } }
+        ]).catch(() => []);
+        const byUser = new Map(deviceCounts.map((d) => [String(d._id), d]));
+        const offer = offerState();
+        const withSettings = users.map((u) => ({
+            ...u, autoDownload: u.autoDownload === true,
+            linkedDevices: (byUser.get(String(u._id)) || {}).n || 0,
+            deviceLastLoginAt: (byUser.get(String(u._id)) || {}).lastLoginAt || null,
+            newYearOfferUsedToday: offerUsedToday(u)
+        }));
+        return res.json({ success: true, count: withSettings.length, users: withSettings, newYearOffer: offer });
     } catch (e) {
         return serverError(res, e);
     }
@@ -897,6 +912,8 @@ async function getAdminConfig(req, res) {
             transferDailyCap: conf?.transferDailyCap ?? 100,
             defaultGlassEngine: conf?.defaultGlassEngine || 'liquid',
             currentModel: conf?.currentModel || '',
+            // NEW YEAR OFFER haalat (2026-12-31) — tareekh hadd code mein.
+            newYearOffer: require('../services/newYearOffer').offerState(),
             systemPrompt: conf?.systemPrompt || '',
             liveInstructions: conf?.liveInstructions ?? ''
         });

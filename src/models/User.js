@@ -101,6 +101,14 @@ const UserSchema = new mongoose.Schema({
     // confirm can never count the same export twice.
     vidvipTrialUsed: { type: Number, default: 0 },
     vidvipTrialClaimTags: { type: [String], default: [] },
+    // NEW YEAR OFFER (2026-12-31): 1-3 Jan 2027 roz 2 free patch.
+    // newYearOfferDate = PKT tareekh jis din count chala,
+    // newYearOfferUsed = us din kitni free patch confirm huin,
+    // claimTags = har confirm ka stable nishan (double count na ho),
+    // offerDeviceHash/offerDeviceDate = device par roz ki hadd.
+    newYearOfferDate: { type: String, default: '' },
+    newYearOfferUsed: { type: Number, default: 0 },
+    newYearOfferClaimTags: { type: [String], default: [] },
     stats: {
         videosPatched: { type: Number, default: 0 },
         videosEnhanced4K: { type: Number, default: 0 },

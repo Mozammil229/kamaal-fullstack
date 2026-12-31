@@ -49,7 +49,9 @@ const AppConfigSchema = new mongoose.Schema({
     // v59: default carries the flash answer-style rule (admin-editable);
     // keep in sync with DEFAULT_LIVE_INSTRUCTIONS in liveTokenService.js.
     liveInstructions: { type: String, default: 'Jawab hamesha 1 se 6 short lines mein do, dostana aur seedha — bina soche hue dikhaye, bina lambi tafseel ke.' },
-    currentModel: { type: String, default: 'gemini-3.6-flash' },
+    currentModel: { type: String, default: 'gemini-3.5-flash-lite' },
+    // 2026-12-31 aik-bar migration nishan (3.6 -> 3.5-flash-lite).
+    modelLiteMigrated20261231: { type: Boolean, default: false },
     // Glass engine default (2026-12-06): admin-editable default glass
     // engine for clients. Free users always get Simple (enforced
     // client-side); Pro engines need Pro.
