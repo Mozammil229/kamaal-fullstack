@@ -40,7 +40,7 @@ async function getPromoStatus(req, res) {
             credits: null,
             expiresAt: null,
             // NEW YEAR OFFER (2026-12-31): banner server haalat se.
-            newYearOffer: require('../services/newYearOffer').offerState(),
+            newYearOffer: require('../services/newYearOffer').offerState(new Date(), campaign.newYearOfferEnabled !== false),
         };
         const username = req.user?.username;
         if (username) {
@@ -132,6 +132,7 @@ async function updateAdminPromo(req, res) {
                 }
             }
             if (c.newYearEnabled !== undefined) set['promoCampaign.newYearEnabled'] = c.newYearEnabled === true;
+            if (c.newYearOfferEnabled !== undefined) set['promoCampaign.newYearOfferEnabled'] = c.newYearOfferEnabled === true;
             if (c.newYearTitle !== undefined) set['promoCampaign.newYearTitle'] = cleanText(c.newYearTitle, 80);
             if (c.newYearMessage !== undefined) set['promoCampaign.newYearMessage'] = cleanText(c.newYearMessage, 200);
         }

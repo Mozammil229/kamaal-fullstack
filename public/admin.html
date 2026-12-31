@@ -822,19 +822,6 @@
                                 <input type="number" id="transferDailyCap" value="100" min="0" max="1000000" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                             </div>
                         </div>
-                        <!-- Glass engine default (2026-12-06): admin-set default
-                             glass engine for clients. -->
-                        <div>
-                            <label class="text-[11px] text-gray-400 block mb-1">Default Glass Engine</label>
-                            <select id="defaultGlassEngine" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
-                                <option value="simple">Simple</option>
-                                <option value="bilal">Bilal</option>
-                                <option value="liquid" selected>Liquid</option>
-                                <option value="vaso">Vaso</option>
-                                <option value="mix">Mix (all libraries)</option>
-                            </select>
-                            <p class="text-[10px] text-gray-500 mt-1">Free users always get Simple; Pro engines need Pro.</p>
-                        </div>
                         <div>
                             <label class="text-[11px] text-gray-400 block mb-1">Support WhatsApp / Contact Info</label>
                             <input type="text" id="supportContact" placeholder="e.g. +923001234567" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
@@ -849,7 +836,7 @@
                     <div class="mt-4 p-3 bg-gray-900/90 rounded-xl border border-gray-800 text-xs text-gray-300 space-y-1">
                         <div class="font-bold text-amber-300">LOCKED PACKAGES (read-only)</div>
                         <div>10 credits = Rs 200 · 100 credits = Rs 1,000 · Unlimited Lifetime = Rs 4,000</div>
-                        <div>1 credit per successful patch · Free file limit 100 MB (bari file = Premium)</div>
+                        <div>Patch darjay: Fast 720p = 1 credit · 1080p 60fps = 2 · 2K 60fps = 3 · 4K 60fps = 5 · Premium = 6 credits · Free file limit 100 MB (bari file = Premium)</div>
                         <div>Referral: new user 5 + referrer 5 credits</div>
                     </div>
                 </div>
@@ -903,7 +890,7 @@
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-amber-500">
                     <div class="mb-3">
                         <h3 class="text-base font-black text-amber-400">DECEMBER SPECIAL &amp; NOTIFICATION</h3>
-                        <p class="text-xs text-gray-400">Popup on app open: daily free credits (expire in 24 hours), default 1–27 December. New Year offer stays off until you turn it on. Notification bar shows inside the app (sale / promo / new day).</p>
+                        <p class="text-xs text-gray-400">Popup on app open: daily free credits (expire in 24 hours), default 1–27 December. New Year offer (1–3 January, roz pehli 2 patch free) default ON hai — neeche wala toggle OFF karne se band ho jayegi. Notification bar shows inside the app (sale / promo / new day).</p>
                     </div>
                     <form id="promoForm" class="space-y-3">
                         <div class="grid grid-cols-2 gap-3">
@@ -923,8 +910,8 @@
                         <div><label class="text-[11px] text-gray-400 block mb-1">Popup message</label>
                             <textarea id="promoMessage" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"></textarea></div>
                         <div class="grid grid-cols-2 gap-3">
-                            <div><label class="text-[11px] text-gray-400 block mb-1">New Year offer</label>
-                                <select id="promoNewYear" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="false">OFF</option><option value="true">ON</option></select></div>
+                            <div><label class="text-[11px] text-gray-400 block mb-1">New Year offer (1–3 Jan, roz 2 free patch)</label>
+                                <select id="promoNewYear" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="true">ON (default)</option><option value="false">OFF</option></select></div>
                             <div><label class="text-[11px] text-gray-400 block mb-1">Notification bar</label>
                                 <select id="notifEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="false">OFF</option><option value="true">ON</option></select></div>
                         </div>
@@ -1002,9 +989,6 @@
                             <select id="aiModelSelect" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white">
                                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (Sasta — default)</option>
                                 <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
-                                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Ultra Fast & Smart)</option>
-                                <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-                                <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
                             </select>
                         </div>
                         <div>
@@ -1022,6 +1006,30 @@
                         </button>
                         <div id="newYearOfferStatus" class="text-[11px] text-gray-400"></div>
                     </form>
+                </div>
+
+                <!-- 🤖 AI Kharcha (2026-12-31): /api/admin/ai-cost ka panel rasta,
+                     pehle endpoint tha lekin panel mein kahin nahi dikhta tha. -->
+                <div class="glass-card p-6 rounded-2xl border-t-2 border-t-indigo-500">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h3 class="text-base font-black text-indigo-400">AI KHARCHA — AAJ</h3>
+                            <p class="text-xs text-gray-400">Aaj ke AI tokens aur andazan kharcha (estimate), user ke hisaab se.</p>
+                        </div>
+                        <button onclick="fetchAiCost()" class="glass-card hover:bg-gray-800 px-3 py-2 rounded-xl text-xs text-gray-300 font-bold transition">↻ Refresh</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3 mb-3">
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Aaj kul tokens</div>
+                            <div id="aiCostTotalTokens" class="text-lg font-black text-white">—</div>
+                        </div>
+                        <div class="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                            <div class="text-[11px] text-gray-400">Andazan kharcha (USD)</div>
+                            <div id="aiCostTotalUsd" class="text-lg font-black text-white">—</div>
+                        </div>
+                    </div>
+                    <div id="aiCostMeta" class="text-[11px] text-gray-500 mb-2"></div>
+                    <div id="aiCostUsers" class="text-xs text-gray-300 space-y-1">—</div>
                 </div>
 
                 <!-- 🛠 Online Tool — Gated In-App Page -->
@@ -2067,7 +2075,7 @@
             if (tabId === 'paymentsTab') loadPayments();
             if (tabId === 'keysTab') loadKeysVault();
             if (tabId === 'apiKeysTab') loadApiKeys();
-            if (tabId === 'remoteTab') { loadRemoteConfig(); fetchEconomyOverviews(); }
+            if (tabId === 'remoteTab') { loadRemoteConfig(); fetchEconomyOverviews(); fetchAiCost(); }
             if (tabId === 'crashReportsTab') loadCrashReports();
             if (tabId === 'devicesTab') loadDevices();
         }
@@ -2081,6 +2089,32 @@
             if (sb) sb.classList.remove('open');
             const bd = document.getElementById('sidebarBackdrop');
             if (bd) bd.classList.add('hidden');
+        }
+
+
+        // AI KHARCHA (2026-12-31): GET /api/admin/ai-cost asal data.
+        async function fetchAiCost() {
+            const box = document.getElementById('aiCostUsers');
+            try {
+                const res = await fetch('/api/admin/ai-cost', { headers: getAuthHeaders() });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || 'AI cost load failed');
+                document.getElementById('aiCostTotalTokens').textContent = Number(data.totalTokens || 0).toLocaleString();
+                document.getElementById('aiCostTotalUsd').textContent = '$' + Number(data.totalEstimatedCostUsd || 0).toFixed(4);
+                document.getElementById('aiCostMeta').textContent =
+                    'Tareekh: ' + (data.date || '') + ' · Rate: $' + Number(data.costUsdPerMillionTokens || 0) +
+                    ' / 10 lakh tokens (estimate) · Free rozana: ' + Number(data.freeDailyTokens || 0).toLocaleString() +
+                    ' · Premium rozana: ' + Number(data.premiumDailyTokens || 0).toLocaleString();
+                const users = Array.isArray(data.users) ? data.users : [];
+                box.innerHTML = users.length ? users.slice(0, 20).map((u) =>
+                    '<div class="flex justify-between gap-2"><span class="break-all">' + escapeHtml(u.username || '') +
+                    (u.kamalId ? ' <span class="text-gray-500">' + escapeHtml(u.kamalId) + '</span>' : '') +
+                    '</span><span class="text-gray-400">' + Number(u.tokens || 0).toLocaleString() + ' tokens · $' +
+                    Number(u.estimatedCostUsd || 0).toFixed(4) + '</span></div>').join('')
+                    : 'Aaj abhi tak koi AI istemal nahi.';
+            } catch (e) {
+                box.innerHTML = '<span class="text-rose-400">AI kharcha load nahi hua: ' + escapeHtml(e.message) + '</span>';
+            }
         }
 
         // 30-Second Live Telemetry Radar (was 2s — cut to save Vercel Fluid CPU; paused while tab hidden)
@@ -2638,8 +2672,6 @@
             const referralMaxPerDayPerReferrer = document.getElementById('referralMaxPerDayPerReferrer').value;
             const transferMaxPerTx = document.getElementById('transferMaxPerTx').value;
             const transferDailyCap = document.getElementById('transferDailyCap').value;
-            // Glass engine default (2026-12-06).
-            const defaultGlassEngine = document.getElementById('defaultGlassEngine').value;
             const supportContact = document.getElementById('supportContact').value;
 
             try {
@@ -2655,7 +2687,6 @@
                         referralMaxPerDayPerReferrer,
                         transferMaxPerTx,
                         transferDailyCap,
-                        defaultGlassEngine,
                         whiteLabel: { supportContact }
                     })
                 });
@@ -2777,7 +2808,6 @@
                 setNum('referralMaxPerDayPerReferrer', adm.referralMaxPerDayPerReferrer);
                 setNum('transferMaxPerTx', adm.transferMaxPerTx);
                 setNum('transferDailyCap', adm.transferDailyCap);
-                if (adm.defaultGlassEngine !== undefined) document.getElementById('defaultGlassEngine').value = adm.defaultGlassEngine;
                 if (adm.onlineTool) {
                     document.getElementById('otEnabled').value = adm.onlineTool.enabled === false ? 'false' : 'true';
                     setNum('otMinCredits', adm.onlineTool.minCredits);
@@ -2810,7 +2840,7 @@
                 }
                 if (adm.newYearOffer) {
                     const el = document.getElementById('newYearOfferStatus');
-                    if (el) el.textContent = 'New Year Offer (1-3 Jan 2027, roz 2 free video): ' + (adm.newYearOffer.active ? 'ACTIVE — aaj ' + adm.newYearOffer.date : 'band hai (aaj ' + adm.newYearOffer.date + ')');
+                    if (el) el.textContent = 'New Year Offer (1-3 Jan 2027, roz 2 free video): toggle ' + (adm.newYearOffer.enabled === false ? 'OFF' : 'ON') + ' · ' + (adm.newYearOffer.active ? 'ACTIVE — aaj ' + adm.newYearOffer.date : 'abhi band hai (aaj ' + adm.newYearOffer.date + ')');
                 }
                 if (adm.systemPrompt !== undefined) document.getElementById('aiSystemPromptText').value = adm.systemPrompt || '';
                 if (adm.liveInstructions !== undefined) document.getElementById('aiLiveInstructionsText').value = adm.liveInstructions || '';
@@ -2887,7 +2917,7 @@
                 document.getElementById('promoDailyCredits').value = c.dailyCredits ?? 2;
                 document.getElementById('promoTitle').value = c.title || '';
                 document.getElementById('promoMessage').value = c.message || '';
-                document.getElementById('promoNewYear').value = c.newYearEnabled === true ? 'true' : 'false';
+                document.getElementById('promoNewYear').value = c.newYearOfferEnabled === false ? 'false' : 'true';
                 document.getElementById('promoStartsAt').value = toLocalDateTimeInputValue(c.startsAt);
                 document.getElementById('promoEndsAt').value = toLocalDateTimeInputValue(c.endsAt);
                 document.getElementById('notifEnabled').value = n.enabled === true ? 'true' : 'false';
@@ -2934,7 +2964,7 @@
                             message: document.getElementById('promoMessage').value,
                             startsAt: document.getElementById('promoStartsAt').value ? new Date(document.getElementById('promoStartsAt').value).toISOString() : null,
                             endsAt: document.getElementById('promoEndsAt').value ? new Date(document.getElementById('promoEndsAt').value).toISOString() : null,
-                            newYearEnabled: document.getElementById('promoNewYear').value === 'true'
+                            newYearOfferEnabled: document.getElementById('promoNewYear').value === 'true'
                         },
                         appNotification: {
                             enabled: document.getElementById('notifEnabled').value === 'true',

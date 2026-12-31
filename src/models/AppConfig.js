@@ -97,6 +97,10 @@ const AppConfigSchema = new mongoose.Schema({
         startsAt: { type: Date, default: null },
         endsAt: { type: Date, default: null },
         newYearEnabled: { type: Boolean, default: false },
+        // NEW YEAR PATCH OFFER (2026-12-31): 1-3 Jan roz 2 free patch
+        // ka admin toggle, default ON. December daily-credits wale
+        // newYearEnabled se alag (upar wajah newYearOffer.js mein).
+        newYearOfferEnabled: { type: Boolean, default: true },
         newYearTitle: { type: String, default: 'New Year Special' },
         newYearMessage: { type: String, default: 'Patch 2 videos FREE every day this New Year.' }
     },

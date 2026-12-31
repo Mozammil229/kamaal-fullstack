@@ -353,7 +353,7 @@ function createWebAuthHandlers(deps = {}) {
                 }
             } catch (_) { /* gin-ti na mile to list phir bhi chalegi */ }
             users.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-            return res.json({ success: true, users, count: users.length, newYearOffer: require('../services/newYearOffer').offerState() });
+            return res.json({ success: true, users, count: users.length, newYearOffer: await require('../services/newYearOffer').loadOfferState() });
         } catch (e) {
             console.error('[web-auth] list error:', e.message);
             return res.status(500).json({ success: false, error: 'Could not list web users.' });

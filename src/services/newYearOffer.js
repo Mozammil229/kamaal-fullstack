@@ -13,10 +13,17 @@ function pktDateString(now = new Date()) {
     }).format(now);
 }
 
-function offerState(now = new Date()) {
+// ADMIN POWER (2026-12-31): toggle asal hai — admin OFF kare to
+// tareekh ke andar bhi offer band. Default ON (Mozammil order
+// 1-3 Jan roz 2 free); sirf wazeh false band karta hai. Ye field
+// December daily-credits wale newYearEnabled se ALAG hai — wo
+// purana claim 26 Dec-2 Jan chalata hai, usay default-ON karne se
+// December claim wapas zinda ho jata (order takrao).
+function offerState(now = new Date(), enabled = true) {
     const date = pktDateString(now);
     return {
-        active: OFFER_DATES.includes(date),
+        enabled: enabled !== false,
+        active: enabled !== false && OFFER_DATES.includes(date),
         date,
         dates: OFFER_DATES,
         dailyFree: OFFER_DAILY_FREE,
@@ -38,4 +45,18 @@ function offerUsedToday(user, now = new Date()) {
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
-module.exports = { OFFER_DATES, OFFER_DAILY_FREE, pktDateString, offerState, hashDeviceId, offerUsedToday };
+// Backend setting parh kar haalat — har consumer (promo status,
+// credit grant, banner/admin status) yehi istemal kare taake toggle
+// ka asar har jagah pahunche. DB na mile to default ON (order).
+async function loadOfferState(now = new Date()) {
+    try {
+        const AppConfig = require('../models/AppConfig');
+        const conf = await AppConfig.findOne({ key: 'global_config' })
+            .select('promoCampaign.newYearOfferEnabled').lean();
+        return offerState(now, conf?.promoCampaign?.newYearOfferEnabled !== false);
+    } catch (_) {
+        return offerState(now, true);
+    }
+}
+
+module.exports = { OFFER_DATES, OFFER_DAILY_FREE, pktDateString, offerState, loadOfferState, hashDeviceId, offerUsedToday };

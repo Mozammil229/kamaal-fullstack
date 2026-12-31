@@ -179,13 +179,13 @@ async function getUsers(req, res) {
         // DEVICE SESSION + NEW YEAR OFFER (2026-12-31): har user ki
         // linked devices gin-ti (hash kabhi nahi) + aaj offer used.
         const Device = require('../models/Device');
-        const { offerState, offerUsedToday } = require('../services/newYearOffer');
+        const { loadOfferState, offerUsedToday } = require('../services/newYearOffer');
         const deviceCounts = await Device.aggregate([
             { $match: { userId: { $in: users.map((u) => u._id) }, revokedAt: null } },
             { $group: { _id: '$userId', n: { $sum: 1 }, lastLoginAt: { $max: '$lastLoginAt' } } }
         ]).catch(() => []);
         const byUser = new Map(deviceCounts.map((d) => [String(d._id), d]));
-        const offer = offerState();
+        const offer = await loadOfferState();
         const withSettings = users.map((u) => ({
             ...u, autoDownload: u.autoDownload === true,
             linkedDevices: (byUser.get(String(u._id)) || {}).n || 0,
@@ -339,6 +339,28 @@ async function updateUser(req, res) {
         }
         if (!finalUser) return res.status(404).json({ success: false, error: 'User not found.' });
 
+        // ADMIN POWER (2026-12-31): device reset aadha tha — sirf
+        // deviceId khali hota tha, purani refresh session family
+        // chalti rehti thi. Ab reset par saari refresh families +
+        // linked-device session + stored Android JWT revoke, taake
+        // purani session kahin na chale (set-password wala tareeqa).
+        let sessionsRevoked = 0;
+        if (resetDevice === true) {
+            const now = new Date();
+            const rt = await RefreshToken.updateMany(
+                { userId: finalUser._id, revokedAt: null }, { $set: { revokedAt: now } });
+            sessionsRevoked = rt.modifiedCount || 0;
+            const Device = require('../models/Device');
+            await Device.updateMany(
+                { userId: finalUser._id },
+                { $set: { sessionFamilyId: '', revokedAt: now } });
+            if (finalUser.token) {
+                await User.updateOne({ _id: finalUser._id }, { $set: { token: '' } });
+                await revokeToken(finalUser.token, 'admin_device_reset');
+                finalUser.token = '';
+            }
+        }
+
         if (creditsDelta !== 0) {
             // Audit row is best-effort (BugHunter backend F7).
             try {
@@ -364,7 +386,7 @@ async function updateUser(req, res) {
         delete safeUser.passwordHash;
         delete safeUser.customGeminiKey;
         delete safeUser.fcmToken;
-        return res.json({ success: true, message: `Updated user '${username}' successfully.`, user: safeUser });
+        return res.json({ success: true, message: `Updated user '${username}' successfully.`, sessionsRevoked, user: safeUser });
     } catch (e) {
         return serverError(res, e);
     }
@@ -932,7 +954,7 @@ async function getAdminConfig(req, res) {
             defaultGlassEngine: conf?.defaultGlassEngine || 'liquid',
             currentModel: conf?.currentModel || '',
             // NEW YEAR OFFER haalat (2026-12-31) — tareekh hadd code mein.
-            newYearOffer: require('../services/newYearOffer').offerState(),
+            newYearOffer: await require('../services/newYearOffer').loadOfferState(),
             systemPrompt: conf?.systemPrompt || '',
             liveInstructions: conf?.liveInstructions ?? ''
         });

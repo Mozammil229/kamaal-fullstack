@@ -87,8 +87,8 @@ function vidvipIsPro(user) {
 
 // NEW YEAR OFFER (2026-12-31): 1-3 Jan 2027 PKT roz 2 free patch.
 async function newYearOfferForUser(user, now = new Date()) {
-    const { offerState, offerUsedToday, OFFER_DAILY_FREE } = require('../services/newYearOffer');
-    const state = offerState(now);
+    const { loadOfferState, offerUsedToday, OFFER_DAILY_FREE } = require('../services/newYearOffer');
+    const state = await loadOfferState(now);
     let used = offerUsedToday(user, now);
     if (state.active && user && user.username) {
         const PatchAuthorization = require('../models/PatchAuthorization');
@@ -99,7 +99,7 @@ async function newYearOfferForUser(user, now = new Date()) {
         used += live;
     }
     return {
-        active: state.active, date: state.date, dates: state.dates,
+        enabled: state.enabled, active: state.active, date: state.date, dates: state.dates,
         dailyFree: OFFER_DAILY_FREE, title: state.title, message: state.message,
         usedToday: Math.min(used, OFFER_DAILY_FREE),
         remainingToday: state.active ? Math.max(0, OFFER_DAILY_FREE - used) : 0
@@ -754,8 +754,8 @@ async function authorizeHold(req, res, purpose) {
             // roz 2 (naya account bana kar baar baar free na mile).
             // Premium/file-size/method gates upar pehle hi lag chuke.
             if (purpose === 'patch') {
-                const { offerState, offerUsedToday, hashDeviceId, OFFER_DAILY_FREE } = require('../services/newYearOffer');
-                const state = offerState();
+                const { loadOfferState, offerUsedToday, hashDeviceId, OFFER_DAILY_FREE } = require('../services/newYearOffer');
+                const state = await loadOfferState();
                 if (state.active) {
                     const liveOffer = await PatchAuthorization.countDocuments({
                         username: target, purpose: 'patch', offerFree: true,
