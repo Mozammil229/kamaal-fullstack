@@ -15,10 +15,13 @@ function pktDateString(now = new Date()) {
 
 // ADMIN POWER (2026-12-31): toggle asal hai — admin OFF kare to
 // tareekh ke andar bhi offer band. Default ON (Mozammil order
-// 1-3 Jan roz 2 free); sirf wazeh false band karta hai. Ye field
-// December daily-credits wale newYearEnabled se ALAG hai — wo
-// purana claim 26 Dec-2 Jan chalata hai, usay default-ON karne se
-// December claim wapas zinda ho jata (order takrao).
+// 1-3 Jan roz 2 free); sirf wazeh false band karta hai.
+// BH-11 (2026-12-31): New Year ka AIK hi malik yehi file hai.
+// December daily-credits wala purana newYearEnabled switch
+// promoService mein DEAD hai (asar band, field remove nahi) —
+// authorize/claim/status sab yahin se parhte hain
+// (creditController loadOfferState, promoController offerState,
+// adminController loadOfferState), dohari offer nahi chal sakti.
 function offerState(now = new Date(), enabled = true) {
     const date = pktDateString(now);
     return {

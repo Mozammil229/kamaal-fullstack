@@ -715,6 +715,13 @@
                     </form>
                 </div>
 
+                <!-- GLASS ENGINE (audit F6, 2026-12-31): backend field
+                     defaultGlassEngine (AppConfig schema + admin config
+                     API + public config) zinda hai lekin is panel mein
+                     us ka control NAHI hai — panel ke hisaab se DEAD /
+                     API-only hai. Field remove NAHI kiya gaya
+                     (Mozammil order baghair kuch remove nahi); control
+                     wapas lana ya field hatana us ka faisla hai. -->
                 <!-- 🎛️ Remote Feature Flags Switchboard -->
                 <div class="glass-card p-6 rounded-2xl border-t-2 border-t-emerald-500">
                     <div class="flex items-center justify-between mb-3">
@@ -934,6 +941,10 @@
                             <div><label class="text-[11px] text-gray-400 block mb-1">Notification bar</label>
                                 <select id="notifEnabled" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"><option value="false">OFF</option><option value="true">ON</option></select></div>
                         </div>
+                        <!-- BH-21 (2026-12-31): New Year status toggle ke paas
+                             hai (pehle AI config form mein tha, admin wahan
+                             dhoondhta hi nahi tha). -->
+                        <div id="newYearOfferStatus" class="text-[11px] text-gray-400"></div>
                         <div><label class="text-[11px] text-gray-400 block mb-1">Notification title</label>
                             <input id="notifTitle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white" placeholder="11.11 Sale is live"></div>
                         <div><label class="text-[11px] text-gray-400 block mb-1">Notification message</label>
@@ -1023,7 +1034,6 @@
                         <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 rounded-xl text-xs transition">
                             APPLY AI MODEL & PROMPT CONFIGURATION
                         </button>
-                        <div id="newYearOfferStatus" class="text-[11px] text-gray-400"></div>
                     </form>
                 </div>
 

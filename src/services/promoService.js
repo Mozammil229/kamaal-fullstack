@@ -1,10 +1,15 @@
 'use strict';
 // DECEMBER SPECIAL (user order 2026-12-10): popup on app open,
 // 1-27 December roz 2 free credits, 24 ghante mein expire, backend
-// se claim (ek user din mein ek baar). New Year wala admin se on
-// hoga (abhi off). Credits promo subset mein jate hain — transfer
-// nahi hote, spend promo-first hota hai (ledgerService), credit
-// rule waisa hi: 1 per successful patch.
+// se claim (ek user din mein ek baar). Credits promo subset mein
+// jate hain — transfer nahi hote, spend promo-first hota hai
+// (ledgerService), credit rule waisa hi: 1 per successful patch.
+// NEW YEAR ka malik sirf newYearOffer.js hai (1-3 Jan roz 2 free
+// patch, toggle default ON) — BH-11 (2026-12-31) par yahan wala
+// purana newYearEnabled daily-credits switch DEAD qarar diya gaya:
+// admin panel mein us ka control hi nahi tha, DB mein true reh gaya
+// ho to 1-2 Jan dohari offer chalti. Field/schema remove NAHI kiya
+// (Mozammil order baghair kuch remove nahi), sirf asar band hai.
 const User = require('../models/User');
 const AppConfig = require('../models/AppConfig');
 const Transaction = require('../models/Transaction');
@@ -22,7 +27,8 @@ function pktDateString(now = new Date()) {
 /**
  * Campaign window verdict. Admin dates (startsAt/endsAt) hon to wahi;
  * warna default: 1 Dec 00:00 PKT se 27 Dec 23:59 PKT (current year).
- * New Year: admin on kare to 26 Dec se 2 Jan tak wahi daily credits.
+ * New Year yahan NAHI hai — us ka aik hi malik newYearOffer.js hai
+ * (BH-11, upar wala note).
  */
 function campaignState(campaign, now = new Date()) {
     const c = campaign || {};
@@ -46,13 +52,12 @@ function campaignState(campaign, now = new Date()) {
     } else if (m === 12 && d >= 1 && d <= 27) {
         active = true;
     }
-    // New Year window sirf admin ke on karne par (default off).
-    if (!active && c.newYearEnabled === true
-        && ((m === 12 && d >= 26) || (m === 1 && d <= 2))) {
-        active = true;
-        title = c.newYearTitle || 'New Year Special';
-        message = c.newYearMessage || message;
-    }
+    // BH-11 (2026-12-31): purana newYearEnabled (26 Dec-2 Jan daily
+    // credits) yahan active NAHI karta — New Year offer ka malik
+    // sirf newYearOffer.js hai (1-3 Jan roz 2 free patch, admin
+    // toggle promoNewYear, default ON). DB mein purana switch true
+    // para ho tab bhi dohari offer nahi chalegi. December window
+    // (1-27 Dec) waisi ki waisi hai.
     return { active, dailyCredits, title, message, year: y };
 }
 

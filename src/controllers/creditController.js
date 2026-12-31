@@ -399,7 +399,18 @@ async function transferCredits(req, res) {
 // The commit step (confirm-patch, and requestRecipe for Android)
 // deducts via the atomic used:false->true flip + paidAt (below), so
 // a hold converts to exactly one deduction.
-const HOLD_TTL_MS = 10 * 60 * 1000;
+// BH-02 (2026-12-31): patch/vidvip hold 45 minute — 1 GB tak file ka
+// ffmpeg.wasm encode kamzor phone par 10 minute se zyada ja sakta tha,
+// confirm expire (410) par tayyar video gayab ho jati thi. Risk: hold
+// ke doran credit band rehta hai (available se kata hua) — patch
+// cancel/fail par release se foran free, warna 45 minute par khud
+// expire. Live-call hold setup fori hota hai, wo 10 minute hi hai
+// (mintAndRespond mein purpose ke hisaab se).
+const HOLD_TTL_MS = 45 * 60 * 1000;
+const LIVE_HOLD_TTL_MS = 10 * 60 * 1000;
+// Expired-hold recovery grace (neeche commitHold): expiry ke baad
+// itni der tak confirm par mehfooz recovery, us ke baad 410 pakka.
+const HOLD_RECOVERY_GRACE_MS = 60 * 60 * 1000;
 const HOLD_MAX_ATTEMPTS = 5;
 const HOLD_LOCK_TTL_MS = 10 * 1000;
 const HOLD_LOCK_ATTEMPTS = 40;
@@ -595,7 +606,18 @@ async function authorizeHold(req, res, purpose) {
                 // A client that names a method (the PWA always does)
                 // must also declare a positive fileSizeBytes — omitting
                 // it must not bypass the 100 MB free limit.
-                if (rawMethodId) {
+                // F1 (2026-12-31): methodId-gayab hold par fileSize
+                // LAZMI nahi kar sakte — Android sirf {requestId}
+                // bhejta hai (AuthModels.kt AuthorizePatchRequest,
+                // VideoPatcherManager authorize calls), fileSize
+                // bhejta hi nahi; lazmi karne se Android tootega.
+                // Lekin jo client fileSize BHEJE, us par size gate
+                // lazmi lagega — methodId chhor kar bara size declare
+                // karke bhi 100 MB/1 GB gate nahi talega. Asal band
+                // (attestation/HMAC client proof) Mozammil faisla hai.
+                const sizeDeclared = req.body?.fileSizeBytes !== undefined
+                    && req.body?.fileSizeBytes !== null && req.body?.fileSizeBytes !== '';
+                if (rawMethodId || sizeDeclared) {
                     const declaredSize = Number(req.body?.fileSizeBytes);
                     if (!Number.isFinite(declaredSize) || declaredSize <= 0) {
                         return res.status(400).json({
@@ -605,7 +627,7 @@ async function authorizeHold(req, res, purpose) {
                         });
                     }
                 }
-                const verdict = rawMethodId
+                const verdict = (rawMethodId || sizeDeclared)
                     ? fileSizeVerdict(req.body?.fileSizeBytes, premium)
                     : 'ok';
                 if (verdict === 'needs-pro') {
@@ -728,7 +750,7 @@ async function authorizeHold(req, res, purpose) {
                         used: false,
                         paidAt: null,
                         commitClaimAt: null,
-                        expiresAt: new Date(Date.now() + HOLD_TTL_MS)
+                        expiresAt: new Date(Date.now() + (isLive ? LIVE_HOLD_TTL_MS : HOLD_TTL_MS))
                     });
                 } catch (authErr) {
                     if (authErr && authErr.code === 11000 && requestId) {
@@ -918,8 +940,9 @@ async function authorizeHold(req, res, purpose) {
                 return res.status(503).json({ success: false, authorized: false, error: 'Authorization is busy. Please try again.' });
             }
 
-            // We own the sequence + mutex: mint the 10-minute
-            // authorization row. No credit moves here — the hold IS
+            // We own the sequence + mutex: mint the authorization
+            // row (patch/vidvip 45 minute, live 10 minute). No credit
+            // moves here — the hold IS
             // this row. A mint failure costs the user nothing.
             // VIDVIP paid export snapshot: watermarkRequired =
             // !isPro && !trialFree (trialFree yahan false hai).
@@ -968,7 +991,7 @@ async function authorizeVidvipExport(req, res) {
 // and the token stays live for a retry after top-up.
 const COMMIT_CLAIM_STALE_MS = 30 * 1000;
 
-async function commitHold(username, authToken, purpose) {
+async function commitHold(username, authToken, purpose, requestId = null) {
     const PatchAuthorization = require('../models/PatchAuthorization');
     const isLive = purpose === 'live_call';
     const isVidvip = purpose === 'vidvip_export';
@@ -982,9 +1005,10 @@ async function commitHold(username, authToken, purpose) {
             ? 'Credit deducted for live_call (confirm-live-call commit)'
             : 'Credit deducted for video_patch (confirm-patch commit)';
 
-    async function deductAndMarkPaid(claimAt, cost = 1) {
+    async function deductAndMarkPaid(claimAt, cost = 1, holdGuard = null) {
         const { user: updatedUser } = await modifyCredits({
             username,
+            ...(holdGuard ? { holdGuard } : {}),
             amount: -Math.max(1, Number(cost) || 1),
             // Ledger/stats pehchan: vidvip export apni type se dikhe,
             // Kamaal patch/live waisay hi usage_deduct.
@@ -1007,11 +1031,11 @@ async function commitHold(username, authToken, purpose) {
         return updatedUser;
     }
 
-    async function rollbackFlip() {
+    async function rollbackFlip(restoreExpiresAt = null) {
         try {
             await PatchAuthorization.findOneAndUpdate(
                 { token: authToken, username, used: true },
-                { $set: { used: false, commitClaimAt: null } },
+                { $set: { used: false, commitClaimAt: null, ...(restoreExpiresAt ? { expiresAt: restoreExpiresAt } : {}) } },
                 { new: true }
             );
         } catch (rollbackErr) {
@@ -1278,6 +1302,71 @@ async function commitHold(username, authToken, purpose) {
             throw deductErr;
         }
     }
+    // BH-01/BH-02 RECOVERY (2026-12-31): patch hold expire ho gaya,
+    // video tayyar hai, confirm par wahi requestId aye to mehfooz
+    // commit rasta. Double-charge namumkin honay ka saboot:
+    //  - Sirf MAUJOOD row par recovery hai. Row gayab (TTL sweep) ho
+    //    to requestId akela kuch sabit nahi karta (paid row bhi TTL
+    //    se urti hai) — re-mint NAHI, 404/410 waisa hi.
+    //  - used:false + paidAt:null + commitClaimAt:null (mint ke
+    //    explicit null) = is token par kabhi flip/deduct nahi hua.
+    //    Legacy row (paidAt field hi nahi, purana authorize-deduct
+    //    model) is shart par bahar hai — wahan credit pehle kat
+    //    chuka ho sakta tha.
+    //  - Flip atomic hai (used:false + wahi requestId + grace
+    //    window shartein filter mein) — parallel confirm mein sirf
+    //    aik jeet-ta hai, deduct sirf jeetne wala karta hai.
+    //  - Expiry par credit free ho chuka tha, is liye recovery
+    //    per-user mutex ke andar available (credits - live holds)
+    //    dobara check karti hai aur deduct holdGuard CAS se hota
+    //    hai — doosray live hold ka credit nahi chhinta, balance
+    //    kam ho to flip rollback + 402, paisa nahi katta.
+    //  - Crash deduct ke baad ho to paidAt/authTag wala maujooda
+    //    stale-claim rasta hi recovery hai, dobara katauti nahi.
+    // Offer-free/trial/live rows bahar hain (un ke apne din/count
+    // qanoon hain); grace khatam ho to 410 pakka.
+    if (!row.used && purpose === 'patch' && requestId
+        && row.requestId === requestId
+        && row.offerFree !== true && row.trialFree !== true
+        && row.paidAt === null && row.commitClaimAt === null
+        && row.expiresAt && new Date(row.expiresAt) <= new Date()
+        && new Date(row.expiresAt) > new Date(Date.now() - HOLD_RECOVERY_GRACE_MS)) {
+        const lock = await acquireHoldLock(username);
+        if (!lock) return { outcome: 'inflight' };
+        try {
+            const cost = Math.max(1, Number(row.creditCost) || 1);
+            const fresh = await User.findOne({ username });
+            if (!fresh) return { outcome: 'notfound' };
+            const held = await countLiveHolds(username);
+            if ((Number(fresh.credits) || 0) - held < cost) {
+                return { outcome: 'insufficient' };
+            }
+            const claimAt = new Date();
+            const flippedExpired = await PatchAuthorization.findOneAndUpdate(
+                {
+                    token: authToken, username, used: false, requestId,
+                    paidAt: { $type: 'null' }, commitClaimAt: { $type: 'null' },
+                    expiresAt: { $lte: claimAt, $gt: new Date(Date.now() - HOLD_RECOVERY_GRACE_MS) }
+                },
+                // expiresAt aage: TTL sweep commit ke beech row na uraye.
+                { $set: { used: true, paidAt: null, commitClaimAt: claimAt, expiresAt: new Date(Date.now() + HOLD_TTL_MS) } },
+                { new: true }
+            );
+            if (!flippedExpired) return { outcome: 'expired' };
+            try {
+                const updatedUser = await deductAndMarkPaid(claimAt, cost, { held, holdSeq: fresh.holdSeq });
+                return { outcome: 'paid', user: updatedUser, recovered: true };
+            } catch (deductErr) {
+                if (deductErr.message && deductErr.message.includes('Insufficient credits')) {
+                    await rollbackFlip(row.expiresAt);
+                    return { outcome: 'insufficient' };
+                }
+                throw deductErr;
+            }
+        } finally {
+            await releaseHoldLock(username, lock.lockId);
+        }
+    }
     if (row.expiresAt && new Date(row.expiresAt) <= new Date()) return { outcome: 'expired' };
     return { outcome: 'error' };
 }
@@ -1295,6 +1384,11 @@ async function confirmHold(req, res, purpose) {
     if (!username) return res.status(401).json({ success: false, confirmed: false, error: 'Authentication required.' });
     const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
     if (!authToken) return res.status(400).json({ success: false, confirmed: false, error: 'authToken is required.' });
+    // BH-02 recovery: client authorize wala wahi requestId confirm
+    // par bheje to expired-but-unused patch hold mehfooz commit ho
+    // sakta hai (commitHold). Na bheje to bartao pehle jaisa (410).
+    const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
+        ? req.body.requestId : null;
 
     // BUGHUNTER H5: freeze mein confirm (kharcha) bhi band. Hold
     // freeze khatam honay tak zinda rahe to wahi confirm chalega;
@@ -1310,7 +1404,7 @@ async function confirmHold(req, res, purpose) {
     }
 
     try {
-        const result = await commitHold(username, authToken, purpose);
+        const result = await commitHold(username, authToken, purpose, requestId);
         if (result.outcome === 'paid' || result.outcome === 'trial' || result.outcome === 'offer') {
             if (result.outcome === 'paid' && !isLive) {
                 try {
@@ -1333,6 +1427,7 @@ async function confirmHold(req, res, purpose) {
             return res.json({
                 success: true, confirmed: true,
                 ...(isLive ? { purpose: 'live_call' } : {}),
+                ...(result.recovered ? { recovered: true } : {}),
                 ...(result.outcome === 'offer' ? { offerFree: true, newYearOffer: await newYearOfferForUser(updatedUser) } : {}),
                 credits: updatedUser.credits, creditsRemaining: updatedUser.credits,
                 creditsAvailable: Math.max(0, updatedUser.credits - await countLiveHolds(username))

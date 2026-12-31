@@ -154,6 +154,22 @@ function createPwaAuthHandlers(deps = {}) {
     // (username/email/phone lookup, bcrypt + legacy fallback + transparent
     // migration, same generic failure message, no user enumeration).
     async function login(req, res) {
+        // LOGIN CSRF (audit F10, 2026-12-31): refresh wala hi Origin
+        // pattern login par bhi — ajnabi Origin se cross-site form
+        // victim ke browser mein attacker ka account login nahi
+        // karwa sakta. Sirf production mein, sirf jab Origin header
+        // aye (native/no-Origin client waisa hi chalta hai); allowed
+        // origins groups.id + backend + operator ke testing origins
+        // (allowedOrigins). Android auth route (/api/auth/login,
+        // /api/auth/register — PWA register bhi wahi shared hai)
+        // is change se bahar hai, usay chhera nahi gaya.
+        const origin = String(req.headers?.origin || '');
+        if (origin && process.env.NODE_ENV === 'production') {
+            const { isAllowedOrigin } = require('../utils/allowedOrigins');
+            if (!isAllowedOrigin(origin)) {
+                return res.status(403).json({ success: false, error: GENERIC_LOGIN_ERROR });
+            }
+        }
         await db.connect();
         let conf;
         try {
