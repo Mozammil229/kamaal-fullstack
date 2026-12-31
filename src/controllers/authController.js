@@ -366,6 +366,10 @@ async function register(req, res) {
             const cleanHash = String(deviceHash || '').trim().slice(0, 128);
             if (cleanHash) {
                 const Device = require('../models/Device');
+                // AUDIT F5: kisi aur ke device ki binding register se
+                // chori nahi hogi — malik maujood ho to chhor do.
+                const owned = await Device.findOne({ deviceHash: cleanHash }).select('userId').lean();
+                if (!owned || !owned.userId || String(owned.userId) === String(newUser._id)) {
                 await Device.findOneAndUpdate(
                     { deviceHash: cleanHash },
                     {
@@ -380,6 +384,7 @@ async function register(req, res) {
                     },
                     { upsert: true }
                 );
+                }
             }
         } catch (_) { /* device binding is best-effort */ }
 
@@ -489,7 +494,7 @@ async function login(req, res) {
         // Hardware lock check & bind
         let bindDevice = null;
         if (deviceId) {
-            const cleanDevice = deviceId.trim();
+            const cleanDevice = String(deviceId).trim();
             if (user.deviceId && user.deviceId !== cleanDevice) {
                 return res.status(403).json({
                     success: false,

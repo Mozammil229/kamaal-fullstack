@@ -160,6 +160,36 @@ async function optionalAuthenticateUser(req, res, next) {
 // is verified here against ADMIN_JWT_SECRET only, and a user token is
 // never accepted by this middleware (nor an admin token by
 // authenticateUser, which verifies against JWT_SECRET only).
+// AUDIT 2026-12-31 (A1): direct-key guessing par rate limit. Login par
+// limiter tha lekin har admin endpoint par x-admin-key guess loop bina
+// rok chal sakta tha. Nakam koshishen per-IP gin kar 15 min mein 10 ke
+// baad 429 + har nakami par 400ms delay (login jaisa). Kamyaab admin
+// kabhi nahi rukta — sirf nakam koshishen ginti hain.
+const adminFailBuckets = new Map();
+function adminFailKey(req) {
+    const fwd = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
+    return fwd || req.ip || 'unknown';
+}
+function adminFailCount(req) {
+    const e = adminFailBuckets.get(adminFailKey(req));
+    if (!e || Date.now() - e.start > 15 * 60 * 1000) return 0;
+    return e.count;
+}
+function recordAdminFail(req) {
+    const key = adminFailKey(req);
+    const now = Date.now();
+    let e = adminFailBuckets.get(key);
+    if (!e || now - e.start > 15 * 60 * 1000) e = { start: now, count: 0 };
+    e.count += 1;
+    adminFailBuckets.set(key, e);
+    if (adminFailBuckets.size > 5000) {
+        for (const [k, v] of adminFailBuckets) {
+            if (adminFailBuckets.size <= 5000) break;
+            if (now - v.start > 15 * 60 * 1000) adminFailBuckets.delete(k);
+        }
+    }
+}
+
 async function requireAdminAuth(req, res, next) {
     const headerToken = req.headers['x-admin-key'] || req.headers['authorization']?.replace(/^Bearer\s+/i, '');
     let rawToken = headerToken;
@@ -204,6 +234,14 @@ async function requireAdminAuth(req, res, next) {
         return next();
     }
 
+    // Nakami: gin kar delay do, hadd par 429 (A1). Sirf header-key
+    // guessing ginti hai — cookie JWT expiry owner ko lock na kare.
+    if (!viaCookie) recordAdminFail(req);
+    if (!viaCookie && adminFailCount(req) > 10) {
+        res.setHeader('Retry-After', '900');
+        return res.status(429).json({ success: false, error: 'Too many failed admin attempts. Try again later.' });
+    }
+    await new Promise((r) => setTimeout(r, 400));
     return res.status(401).json({ success: false, error: 'Unauthorized: Invalid or expired admin credentials.' });
 }
 

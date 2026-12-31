@@ -215,11 +215,14 @@ app.post('/api/register', registerRateLimit, checkDeviceBan, authController.regi
 // BH-2 FIX: the /api/login alias gets the same rate limiter as /api/auth/login.
 // STAGE B: + the per-identifier 5/min limiter, same as /api/auth/login.
 app.post('/api/login', loginRateLimit, loginUserRateLimit, checkDeviceBan, authController.login);
+// AUDIT 2026-12-31 (A8): messageRoutes socialRoutes se PEHLE — warna
+// social ka blanket authenticateUser admin cookie-only Chats calls ko
+// 401 kar deta tha, admin routes tak pohanchti hi nahi theen. Har
+// message route apna auth khud lagati hai.
+app.use('/api', messageRoutes);
 app.use('/api', socialRoutes);
 // PHASE E — serve uploaded social media (server-randomized filenames only).
 app.use('/uploads', express.static(path.join(__dirname, '..', 'public', 'uploads')));
-// PHASE C — Admin messaging (mounted at /api; routes carry their own paths).
-app.use('/api', messageRoutes);
 // Crash reports (mounted at /api; the route carries its own path).
 app.use('/api', crashReportRoutes);
 // v66 — Wink AI video enhance (mounted at /api; routes carry /wink/* paths).

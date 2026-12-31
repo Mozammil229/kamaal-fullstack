@@ -65,7 +65,7 @@ async function adminLogin(req, res) {
         // ZD-AD-02 (2026-12-06): Path=/api (was /api/admin) so the
         // panel's /api/web/admin/* calls also carry the cookie — the
         // panel is cookie-only now (no localStorage token to steal).
-        setCookie(res, req, ADMIN_COOKIE, sessionToken, '/api', env.ADMIN_TOKEN_TTL_MS, true);
+        setCookie(res, req, ADMIN_COOKIE, sessionToken, '/api', env.ADMIN_TOKEN_TTL_MS, true, 'lax'); // A3 audit
         // 4E F-02: ALSO set/rotate the double-submit CSRF cookie, so
         // admin sessions have a CSRF value for the guard (which now
         // enforces on the admin cookie too). Same helper as user login:
@@ -92,10 +92,10 @@ async function adminLogout(req, res) {
     if (rawToken && typeof rawToken === 'string') {
         await revokeToken(rawToken.trim(), 'admin_logout');
     }
-    clearCookie(res, req, ADMIN_COOKIE, '/api', true);
+    clearCookie(res, req, ADMIN_COOKIE, '/api', true, 'lax');
     // ZD-AD-02: also clear the pre-fix Path=/api/admin cookie so a
     // stale one cannot linger in the browser after logout.
-    clearCookie(res, req, ADMIN_COOKIE, '/api/admin', true);
+    clearCookie(res, req, ADMIN_COOKIE, '/api/admin', true, 'lax');
     return res.json({ success: true, message: 'Logged out.' });
 }
 
@@ -357,7 +357,14 @@ async function updateUser(req, res) {
             }
         }
 
-        return res.json({ success: true, message: `Updated user '${username}' successfully.`, user: finalUser });
+        // AUDIT 2026-12-31 (A5): poora document nahi — live session
+        // token aur baqi hassas fields admin response se bahar.
+        const safeUser = finalUser.toObject ? finalUser.toObject() : { ...finalUser };
+        delete safeUser.token;
+        delete safeUser.passwordHash;
+        delete safeUser.customGeminiKey;
+        delete safeUser.fcmToken;
+        return res.json({ success: true, message: `Updated user '${username}' successfully.`, user: safeUser });
     } catch (e) {
         return serverError(res, e);
     }
@@ -614,6 +621,12 @@ async function reviewPayment(req, res) {
             // FIRST (status:'pending' guard) — two concurrent approves used
             // to both pass the check and both grant. If the claim loses the
             // race, another admin already processed it.
+            // AUDIT 2026-12-31 (A4): user pehle check karo — user na
+            // mile to proof pending hi rahe, approved+credits-gayab na ho.
+            const user = await User.findOne({ username: proof.username });
+            if (!user) {
+                return res.status(404).json({ success: false, error: 'Payment user not found. Proof is still pending.' });
+            }
             const claimed = await PaymentProof.findOneAndUpdate(
                 { _id: proof._id, status: 'pending' },
                 { $set: { status: 'approved' } },
@@ -623,8 +636,7 @@ async function reviewPayment(req, res) {
                 return res.status(400).json({ success: false, error: 'Payment proof was already processed.' });
             }
 
-            const user = await User.findOne({ username: proof.username });
-            if (user) {
+            try {
                 // v91: ONE atomic grant ($inc credits/earned + $set plan).
                 const { computeSocialTag } = require('../services/socialTagService');
                 const newEarned = (Number(user.creditsEarned) || 0) + grantedCredits;
@@ -665,7 +677,7 @@ async function reviewPayment(req, res) {
                 }
                 try {
                     await ChatMessage.create({
-                        channel: 'global',
+                        channel: '@' + proof.username, // AUDIT F11: payment sab ko na dikhe
                         sender: '👑 Owner',
                         recipient: proof.username,
                         text: creditsOnly
@@ -685,6 +697,13 @@ async function reviewPayment(req, res) {
                         amount: proof.amount
                     });
                 } catch (_) { /* notifications never fail a review */ }
+            } catch (grantErr) {
+                // A4: grant fail ho to proof pending wapas — retry mumkin.
+                await PaymentProof.findOneAndUpdate(
+                    { _id: proof._id, status: 'approved' },
+                    { $set: { status: 'pending' } }
+                ).catch(() => {});
+                throw grantErr;
             }
 
             return res.json({ success: true, message: 'Payment approved.' });
@@ -844,12 +863,12 @@ async function createKeys(req, res) {
     for (let i = 0; i < num; i++) {
         let created = null;
         for (let attempt = 0; attempt < 3 && !created; attempt++) {
-            const randCode = crypto.randomBytes(3).toString('hex').toUpperCase();
-            const keyStr = `${pre}-${randCode}-${Math.floor(1000 + Math.random() * 9000)}`;
+            const randCode = crypto.randomBytes(9).toString('hex').toUpperCase(); // AUDIT: zyada entropy
+            const keyStr = `${pre}-${randCode}`;
             try {
                 created = await RedeemKey.create({
                     key: keyStr,
-                    credits: Number(credits) || 500,
+                    credits: Math.min(100000, Math.max(1, Number(credits) || 500)),
                     plan: plan || 'PRO',
                     isPro: isPro !== undefined ? Boolean(isPro) : true
                 });

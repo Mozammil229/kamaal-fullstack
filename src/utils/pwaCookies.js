@@ -40,7 +40,7 @@ function isSecureRequest(req) {
     return proto.split(',')[0].trim().toLowerCase() === 'https';
 }
 
-function baseOptions(req, path, maxAgeMs, httpOnly) {
+function baseOptions(req, path, maxAgeMs, httpOnly, sameSiteOverride) {
     const secure = isSecureRequest(req);
     return {
         httpOnly,
@@ -50,21 +50,23 @@ function baseOptions(req, path, maxAgeMs, httpOnly) {
         // on its own host could never authenticate). SameSite=None
         // REQUIRES Secure — both stay tied to this one condition, so
         // plain-HTTP local dev keeps Lax + no Secure, unchanged.
-        sameSite: secure ? 'none' : 'lax',
+        // AUDIT 2026-12-31 (A3): admin cookie same-origin panel ke liye
+        // hai, wo Lax override le sakti hai — cross-site bhejna band.
+        sameSite: sameSiteOverride || (secure ? 'none' : 'lax'),
         path,
         maxAge: maxAgeMs
     };
 }
 
-function setCookie(res, req, name, value, path, maxAgeMs, httpOnly) {
-    res.cookie(name, value, baseOptions(req, path, maxAgeMs, httpOnly));
+function setCookie(res, req, name, value, path, maxAgeMs, httpOnly, sameSiteOverride) {
+    res.cookie(name, value, baseOptions(req, path, maxAgeMs, httpOnly, sameSiteOverride));
 }
 
 // Clear with an expired Set-Cookie that MATCHES the original Path (and
 // Secure flag) — otherwise the browser keeps the live cookie.
-function clearCookie(res, req, name, path, httpOnly) {
+function clearCookie(res, req, name, path, httpOnly, sameSiteOverride) {
     res.cookie(name, '', {
-        ...baseOptions(req, path, 0, httpOnly),
+        ...baseOptions(req, path, 0, httpOnly, sameSiteOverride),
         expires: new Date(0)
     });
 }

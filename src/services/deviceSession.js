@@ -51,6 +51,12 @@ async function linkDevice(user, device, familyId) {
     if (device.screen) set.screen = device.screen;
     if (familyId) set.sessionFamilyId = familyId;
     if (!set.model) set.model = device.platform || 'web';
+    // AUDIT F5: malik badle to relay/lost consent purana nahi chalega.
+    const existing = await Device.findOne({ deviceHash: device.deviceHash }).select('userId').lean();
+    if (existing && existing.userId && String(existing.userId) !== String(user._id)) {
+        set.relayEnabled = false;
+        set.lostEnabled = false;
+    }
     return Device.findOneAndUpdate(
         { deviceHash: device.deviceHash },
         { $set: set, $setOnInsert: { deviceHash: device.deviceHash, firstSeenAt: now } },

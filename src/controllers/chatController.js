@@ -8,7 +8,7 @@ const { connectToDatabase } = require('../config/db');
 // Get Chat Messages
 async function getChatMessages(req, res) {
     await connectToDatabase();
-    const channel = req.query.channel || 'global';
+    const channel = typeof req.query.channel === 'string' ? req.query.channel : 'global';
     // v91 (BugHunter backend F17): the limit was uncapped — ?limit=1000000
     // returned a huge payload. Clamp to 200.
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit) || 75));
@@ -27,7 +27,10 @@ async function getChatMessages(req, res) {
                 ]
             };
         } else {
-            filter = { channel: channel };
+            // AUDIT F11: global channel par kisi aur ke naam wali
+            // (recipient) rows na dikhen — purani payment rows sameet.
+            const current = req.user?.username || '';
+            filter = { channel: channel, $or: [{ recipient: '' }, { recipient: 'global' }, { recipient: null }, { recipient: { $exists: false } }, { recipient: current }, { sender: current }] };
         }
 
         const rawMessages = await ChatMessage.find(filter)

@@ -763,7 +763,9 @@ async function authorizeHold(req, res, purpose) {
                     });
                     const accountUsed = offerUsedToday(user) + liveOffer;
                     const offerDeviceHash = hashDeviceId(req.body?.deviceId || req.headers['x-kamaal-device-id']);
-                    let deviceOk = true;
+                    // AUDIT 2026-12-31: deviceId na ho to offer-free nahi,
+                    // aam paid rasta chalega (multi-account farming rok).
+                    let deviceOk = !!offerDeviceHash;
                     if (offerDeviceHash) {
                         const OfferDeviceClaim = require('../models/OfferDeviceClaim');
                         const claim = await OfferDeviceClaim.findOne({ deviceHash: offerDeviceHash, date: state.date }).lean();
@@ -1052,6 +1054,12 @@ async function commitHold(username, authToken, purpose) {
         const { OFFER_DAILY_FREE } = require('../services/newYearOffer');
         const claimTag = crypto.createHash('sha256').update(`newyear-offer:${authToken}`).digest('hex').slice(0, 16);
         const date = row.offerDate || '';
+        // AUDIT 2026-12-31: purani tareekh ka hold aaj ka counter reset
+        // nahi karega — commit sirf usi PKT din jab offer mila tha.
+        if (date !== require('../services/newYearOffer').pktDateString()) {
+            return { outcome: 'offer-exhausted', user: await User.findOne({ username }) };
+        }
+        let deviceClaimedNew = false;
         // Device hadd pehle atomic claim karo (naya account bhi yahi rukega).
         if (row.offerDeviceHash) {
             const OfferDeviceClaim = require('../models/OfferDeviceClaim');
@@ -1061,6 +1069,7 @@ async function commitHold(username, authToken, purpose) {
                 { $inc: { used: 1 }, $addToSet: { claimTags: claimTag }, $set: { expiresAt } },
                 { new: true }
             );
+            if (claimed) deviceClaimedNew = true;
             if (!claimed) {
                 const prior = await OfferDeviceClaim.findOne({ deviceHash: row.offerDeviceHash, date }).lean();
                 if (prior && !(Array.isArray(prior.claimTags) && prior.claimTags.includes(claimTag))) {
@@ -1071,6 +1080,7 @@ async function commitHold(username, authToken, purpose) {
                         deviceHash: row.offerDeviceHash, date, used: 1,
                         claimTags: [claimTag], expiresAt
                     });
+                    deviceClaimedNew = true;
                 } catch (e) {
                     if (!e || e.code !== 11000) throw e;
                     const existing = await OfferDeviceClaim.findOne({ deviceHash: row.offerDeviceHash, date }).lean();
@@ -1089,7 +1099,7 @@ async function commitHold(username, authToken, purpose) {
         );
         if (!updatedUser) {
             updatedUser = await User.findOneAndUpdate(
-                { username, newYearOfferDate: { $ne: date }, newYearOfferClaimTags: { $ne: claimTag } },
+                { username, $or: [{ newYearOfferDate: { $lt: date } }, { newYearOfferDate: { $exists: false } }], newYearOfferClaimTags: { $ne: claimTag } },
                 { $set: { newYearOfferDate: date, newYearOfferUsed: 1 }, $inc: { 'stats.videosPatched': 1 }, $addToSet: { newYearOfferClaimTags: claimTag } },
                 { new: true }
             );
@@ -1098,6 +1108,15 @@ async function commitHold(username, authToken, purpose) {
             const fresh = await User.findOne({ username });
             const tags = fresh && Array.isArray(fresh.newYearOfferClaimTags) ? fresh.newYearOfferClaimTags : [];
             if (fresh && tags.includes(claimTag)) return { outcome: 'already', user: fresh };
+            // AUDIT 2026-12-31: account hadd khatam ho to device slot
+            // wapas karo, warna doosre account ki free slot jal jati thi.
+            if (deviceClaimedNew && row.offerDeviceHash) {
+                const OfferDeviceClaim = require('../models/OfferDeviceClaim');
+                await OfferDeviceClaim.findOneAndUpdate(
+                    { deviceHash: row.offerDeviceHash, date, claimTags: claimTag },
+                    { $inc: { used: -1 }, $pull: { claimTags: claimTag } }
+                ).catch(() => {});
+            }
             return { outcome: 'offer-exhausted', user: fresh || null };
         }
         try {

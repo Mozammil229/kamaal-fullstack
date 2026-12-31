@@ -254,6 +254,18 @@ function createPwaAuthHandlers(deps = {}) {
             // dobara login — saada message, raw error nahi. Legacy
             // row (deviceHash khali) par pehli device link ho jati hai.
             const device = deviceFromRequest(req);
+            // AUDIT F6: ajnabi Origin se refresh (CSRF forced-logout)
+            // session nahi marega — sirf ye request rukegi.
+            const origin = String(req.headers.origin || '');
+            const allowedOrigins = ['https://kammal.groups.id', 'https://kamaal-fullstack-ten.vercel.app', 'https://mozammil229.github.io', 'https://kamaal-patcher-antigravity.vercel.app'];
+            if (origin && !allowedOrigins.includes(origin) && process.env.NODE_ENV === 'production') {
+                return res.status(403).json({ success: false, error: GENERIC_SESSION_ERROR });
+            }
+            if (row.deviceHash && !device.deviceHash) {
+                // Device ID gayab: shak hai lekin family revoke nahi
+                // (cross-site form bhi aisa hi dikhta hai) — sirf 401.
+                return res.status(401).json({ success: false, error: 'Dobara sign in karen.', code: 'DEVICE_MISMATCH' });
+            }
             if (row.deviceHash && device.deviceHash !== row.deviceHash) {
                 await RefreshTokenModel.updateMany(
                     { familyId: row.familyId },

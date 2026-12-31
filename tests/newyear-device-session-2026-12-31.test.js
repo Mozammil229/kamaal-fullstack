@@ -52,7 +52,7 @@ describe('offer-free commit hadd (in-memory mongo)', () => {
     async function hold(username, token, deviceHash) {
         await PatchAuthorization.create({
             token, username, purpose: 'patch', method: '', methodId: 'kammal-method-5',
-            offerFree: true, offerDate: '2027-01-01', offerDeviceHash: deviceHash,
+            offerFree: true, offerDate: offer.pktDateString(), offerDeviceHash: deviceHash,
             creditCost: 1, used: false, paidAt: null, commitClaimAt: null,
             expiresAt: new Date(Date.now() + 10 * 60 * 1000)
         });
@@ -69,6 +69,15 @@ describe('offer-free commit hadd (in-memory mongo)', () => {
         const u = await User.findOne({ username: 'offer-user' }).lean();
         assert.equal(u.credits, 0);
         assert.equal(u.newYearOfferUsed, 2);
+    });
+    it('purani tareekh ka hold counter reset nahi karta (audit rollover)', async () => {
+        await PatchAuthorization.create({
+            token: 'tok-old', username: 'offer-user-2', purpose: 'patch', method: '',
+            methodId: 'kammal-method-5', offerFree: true, offerDate: '2020-01-01',
+            offerDeviceHash: hashDeviceId('device-old'), creditCost: 1, used: false,
+            paidAt: null, commitClaimAt: null, expiresAt: new Date(Date.now() + 600000)
+        });
+        assert.equal((await credit._commitHold('offer-user-2', 'tok-old', 'patch')).outcome, 'offer-exhausted');
     });
     it('naya account usi device par free nahi le sakta', async () => {
         const dh = hashDeviceId('device-1');
