@@ -12,6 +12,7 @@
 const crypto = require('crypto');
 const { serverError } = require('../utils/serverError');
 const { setRetryAfter } = require('../utils/retryAfter');
+const { evictBuckets } = require('../middleware/rateLimit');
 const mongoose = require('mongoose');
 const { connectToDatabase } = require('../config/db');
 const User = require('../models/User');
@@ -43,11 +44,7 @@ function writeRateLimited(username) {
     }
     kept.push(now);
     writeBuckets.set(username, kept);
-    if (writeBuckets.size > 5000) {
-        for (const [k, v] of writeBuckets) {
-            if (!v.length || now - v[v.length - 1] > WRITE_WINDOW_MS) writeBuckets.delete(k);
-        }
-    }
+    evictBuckets(writeBuckets, { windowMs: WRITE_WINDOW_MS, now, keepKey: username });
     return false;
 }
 

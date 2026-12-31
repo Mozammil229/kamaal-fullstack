@@ -4,7 +4,8 @@ const authController = require('../controllers/authController');
 const passwordResetController = require('../controllers/passwordResetController');
 const { authenticateUser } = require('../middleware/auth');
 const { checkDeviceBan } = require('../middleware/deviceBan');
-const { rateLimit } = require('../middleware/rateLimit');
+const { rateLimit, evictBuckets } = require('../middleware/rateLimit');
+const { clientIp } = require('../utils/clientIp');
 
 // v91 (BugHunter backend F27): registration was unthrottled — mass account
 // creation for referral farming / quota abuse. 5 registrations/min per IP.
@@ -14,7 +15,7 @@ const registerRateLimit = rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too
 // Vercel serverless instances each keep their own bucket).
 const loginAttempts = new Map();
 function loginRateLimit(req, res, next) {
-    const key = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+    const key = clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 10;
@@ -22,18 +23,7 @@ function loginRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     loginAttempts.set(key, entry);
-    // SECURITY (2026-12-10): evict expired/oldest instead of clear() —
-    // a key flood must not reset live login buckets (see rateLimit.js).
-    if (loginAttempts.size > 2000) {
-        for (const [k, v] of loginAttempts) {
-            if (loginAttempts.size <= 2000) break;
-            if (now - v.start > windowMs) loginAttempts.delete(k);
-        }
-        for (const k of loginAttempts.keys()) {
-            if (loginAttempts.size <= 2000) break;
-            if (k !== key) loginAttempts.delete(k);
-        }
-    }
+    evictBuckets(loginAttempts, { maxSize: 2000, windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Too many login attempts. Try again in a minute.' });

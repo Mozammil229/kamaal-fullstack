@@ -8,6 +8,7 @@
 const crypto = require('crypto');
 const { serverError } = require('../utils/serverError');
 const { setRetryAfter } = require('../utils/retryAfter');
+const { evictBuckets } = require('../middleware/rateLimit');
 const mongoose = require('mongoose');
 const { connectToDatabase } = require('../config/db');
 const User = require('../models/User');
@@ -39,11 +40,7 @@ function replyRateLimited(username) {
     }
     kept.push(now);
     replyBuckets.set(username, kept);
-    if (replyBuckets.size > 5000) {
-        for (const [k, v] of replyBuckets) {
-            if (!v.length || now - v[v.length - 1] > REPLY_WINDOW_MS) replyBuckets.delete(k);
-        }
-    }
+    evictBuckets(replyBuckets, { windowMs: REPLY_WINDOW_MS, now, keepKey: username });
     return false;
 }
 
@@ -141,7 +138,8 @@ async function sendMessage(req, res) {
     const username = req.user && req.user.username;
     if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
 
-    const { body, error } = cleanBody(req.body && req.body.body);
+    // BUGHUNTER H4: {body} ke saath {text}/{message} bhi.
+    const { body, error } = cleanBody(req.body && (req.body.body ?? req.body.text ?? req.body.message));
     if (error) return res.status(400).json({ success: false, error });
 
     if (replyRateLimited(username)) {
@@ -265,7 +263,7 @@ async function adminGetThread(req, res) {
 // POST /api/admin/messages/:userId  — admin 1-to-1 message (admin JWT).
 async function adminSendMessage(req, res) {
     await connectToDatabase();
-    const { body, error } = cleanBody(req.body && req.body.body);
+    const { body, error } = cleanBody(req.body && (req.body.body ?? req.body.text ?? req.body.message));
     if (error) return res.status(400).json({ success: false, error });
     try {
         const user = await findTargetUser(req.params.userId);

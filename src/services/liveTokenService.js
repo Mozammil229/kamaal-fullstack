@@ -516,7 +516,7 @@ function isoIn(minutes) {
  * Returns { token, model, expiresAt, newSessionExpiresAt, uses }.
  * Never returns or logs any server API key.
  */
-async function mintEphemeralToken({ model, systemPrompt, liveInstructions, toolsEnabled, voice }) {
+async function mintEphemeralToken({ model, systemPrompt, liveInstructions, toolsEnabled, voice, ttlMinutes }) {
     const keys = getGeminiKeys();
     if (!keys || keys.length === 0) {
         const err = new Error('Gemini API key is not configured on the server.');
@@ -528,7 +528,9 @@ async function mintEphemeralToken({ model, systemPrompt, liveInstructions, tools
     const instruction = buildLiveSystemInstruction(systemPrompt, liveInstructions);
     const body = {
         uses: 1,
-        expireTime: isoIn(TOKEN_TTL_MINUTES),
+        // LIVE QUOTA: caller session window ke baqi minute de sakta hai
+        // (Free 10 min) — token usi par expire, session aage nahi.
+        expireTime: isoIn(Math.max(1, Math.min(TOKEN_TTL_MINUTES, Number(ttlMinutes) || TOKEN_TTL_MINUTES))),
         newSessionExpireTime: isoIn(NEW_SESSION_WINDOW_MINUTES),
         bidiGenerateContentSetup: buildSetup(cleanModel, instruction, toolsEnabled !== false, cleanVoice)
     };

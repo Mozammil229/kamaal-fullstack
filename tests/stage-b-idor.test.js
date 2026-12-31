@@ -254,7 +254,12 @@ describe('Stage B IDOR + auth migration', () => {
     it('engine key: anonymous 401, authenticated 200', async () => {
         const anon = await call('GET', '/api/engine/key', null);
         assert.equal(anon.status, 401);
-        const ok = await call('GET', '/api/engine/key', tokenB);
+        // SECURITY M6: hold baghair 403, valid hold ke saath 200.
+        const noHold = await call('GET', '/api/engine/key', tokenB);
+        assert.equal(noHold.status, 403);
+        const auth = await call('POST', '/api/authorize-patch', tokenB, { requestId: 'idor-engine-1' });
+        assert.equal(auth.status, 200, JSON.stringify(auth.json));
+        const ok = await call('GET', `/api/engine/key?authToken=${encodeURIComponent(auth.json.authToken)}`, tokenB);
         assert.equal(ok.status, 200);
         assert.equal(ok.json.key, TEST_KEY_B64);
     });

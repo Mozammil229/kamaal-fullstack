@@ -7,6 +7,7 @@
 
 const winkService = require('../services/winkService');
 const { setRetryAfter } = require('../utils/retryAfter');
+const { evictBuckets } = require('../middleware/rateLimit');
 const { WinkError } = winkService;
 
 // Per-user in-memory throttle, same best-effort pattern as loginRateLimit
@@ -23,7 +24,7 @@ function winkRateLimit(max, windowMs) {
         if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
         entry.count += 1;
         buckets.set(key, entry);
-        if (buckets.size > 5000) buckets.clear();
+        evictBuckets(buckets, { windowMs, now, keepKey: key });
         if (entry.count > max) {
             // 4E F-08 (W3): Retry-After = seconds until this bucket resets.
             setRetryAfter(res, (entry.start + windowMs - Date.now()) / 1000);

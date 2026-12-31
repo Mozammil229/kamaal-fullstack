@@ -56,32 +56,19 @@ const { loginRateLimit, registerRateLimit, loginUserRateLimit } = require('./rou
 
 const app = express();
 
-// 4A (M-P1-03): CORS allowlist replaces origin:'*' + credentials:true.
-// Origins come from CORS_ALLOWED_ORIGINS (comma-separated). Default: the live
-// Vercel API origin only — the PWA origin is added by the operator once
-// hosting (H-01) is answered. Requests with no Origin (Android app, curl)
-// are always allowed; a disallowed Origin gets no ACAO header.
-// Locked origins are ALWAYS allowed; CORS_ALLOWED_ORIGINS only ADDS
-// more (2026-12-24: the production env value predated kammal.groups.id
-// / mozammil229.github.io and silently overrode the code default).
-const CORS_ALLOWED_ORIGINS = [...new Set([
-    'https://kamaal-fullstack-ten.vercel.app',
-    'https://kamaal-patcher-antigravity.vercel.app',
-    'https://kammal.groups.id',
-    'https://mozammil229.github.io',
-    ...(process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
-])];
-// ANTIGRAVITY LOGIN (2026-12-02): local dev origins for the Antigravity PWA
-// (Vite dev/preview) — non-production only, never widened on Vercel.
-if (process.env.NODE_ENV !== 'production') {
-    for (const devOrigin of ['http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173', 'http://127.0.0.1:4173']) {
-        if (!CORS_ALLOWED_ORIGINS.includes(devOrigin)) CORS_ALLOWED_ORIGINS.push(devOrigin);
-    }
-}
+// SECURITY M4 (2026-12-31): credentialed CORS sirf kammal.groups.id
+// + admin apna origin. Testing origins env se default BAND hain
+// (CORS_ALLOW_TESTING_ORIGINS=true par hi CORS_ALLOWED_ORIGINS
+// chalta hai). No-Origin requests (Android/curl) pehle ki tarah.
+// SECURITY M3: Vercel ke peeche aik proxy hop trust hai, taake
+// req.ip asal client ho; raw x-forwarded-for kahin nahi parha jata
+// (clientIp helper). Vercel se bahar trust band.
+if (process.env.VERCEL) app.set('trust proxy', 1);
+const { allowedOrigins } = require('./utils/allowedOrigins');
 app.use(cors({
     origin: (origin, cb) => {
         if (!origin) return cb(null, true);
-        if (CORS_ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+        if (allowedOrigins().includes(origin)) return cb(null, true);
         return cb(null, false);
     },
     credentials: true

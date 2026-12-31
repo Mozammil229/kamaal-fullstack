@@ -2,17 +2,18 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>KAMAAL Admin — Dashboard</title>
     <script src="/js/tailwind-cdn.js"></script><!-- AUDIT 2026-12-31 A2: self-hosted, CDN script nahi -->
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <!-- Self-hosted (2026-12-31): Font Awesome + fonts apne server se, CDN nahi -->
+    <link href="/css/font-awesome.min.css" rel="stylesheet">
+    <link href="/css/admin-fonts.css" rel="stylesheet">
     <style>
         /* ============================================================
            KAMAAL ADMIN — design system (2026-12-06 rebuild)
            Water aqua family on deep navy glass. 14px base, tabular
            numerals, 4px spacing grid, color reserved for state.
            ============================================================ */
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap');
         :root {
             --bg: #030B12;
             --bg-2: #06121E;
@@ -68,10 +69,10 @@
         }
 
         /* ---------- App shell ---------- */
-        .shell { position: relative; z-index: 1; display: grid; grid-template-columns: var(--sidebar-w) 1fr; min-height: 100vh; }
+        .shell { position: relative; z-index: 1; display: grid; grid-template-columns: var(--sidebar-w) 1fr; min-height: 100vh; min-height: 100dvh; }
         .sidebar {
-            position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
-            padding: 20px 14px 14px; gap: 4px;
+            position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+            padding: calc(20px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); gap: 4px;
             background: linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015));
             border-right: 1px solid var(--border);
             backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
@@ -90,7 +91,7 @@
         .nav-group { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); padding: 14px 10px 6px; }
         .nav-item {
             display: flex; align-items: center; gap: 10px; width: 100%;
-            padding: 9px 10px; border-radius: 11px; font-size: 13px; font-weight: 600;
+            padding: 9px 10px; min-height: 44px; border-radius: 11px; font-size: 13px; font-weight: 600;
             color: var(--muted); border: 1px solid transparent; text-align: left;
             transition: background .15s ease, color .15s ease, border-color .15s ease;
         }
@@ -114,9 +115,9 @@
         }
         .topbar-title { font-size: 17px; font-weight: 700; line-height: 1.15; }
         .topbar-sub { font-size: 11px; color: var(--faint); font-weight: 500; }
-        .content { padding: 20px; max-width: 1280px; width: 100%; margin: 0 auto; }
+        .content { padding: 20px; padding-bottom: calc(20px + env(safe-area-inset-bottom)); max-width: 1280px; width: 100%; margin: 0 auto; }
         .icon-btn {
-            width: 36px; height: 36px; border-radius: 11px; flex: none;
+            width: 44px; height: 44px; border-radius: 11px; flex: none;
             display: inline-flex; align-items: center; justify-content: center;
             background: var(--surface); border: 1px solid var(--border); color: var(--muted);
             transition: background .15s ease, color .15s ease;
@@ -179,6 +180,21 @@
         tbody tr { transition: background .12s ease; }
         tbody tr:hover { background: rgba(255,255,255,0.03); }
         input, select, textarea { font-variant-numeric: tabular-nums; }
+        /* Mobile look fix (2026-12-31): iOS zoom rokne ke liye inputs
+           16px, touch target kam az kam 44px. Checkbox/radio chhote
+           rehte hain (label poora tappable hai). */
+        input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea {
+            font-size: 16px !important; min-height: 44px;
+        }
+        button, a, [role="button"] { min-height: 44px; }
+        :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+        /* Tables mobile: pehla column sticky, scroll mein pehchan rahe. */
+        @media (max-width: 767px) {
+            table th:first-child, table td:first-child {
+                position: sticky; left: 0; z-index: 2;
+                background: #06121E; box-shadow: 1px 0 0 var(--border);
+            }
+        }
         input:focus, select:focus, textarea:focus { border-color: rgba(34,211,238,0.55) !important; box-shadow: 0 0 0 3px rgba(6,182,212,0.18); outline: none; }
         .btn-primary {
             background: linear-gradient(135deg, var(--cyan), var(--aqua)); color: #03202B;
@@ -209,7 +225,10 @@
             .content { padding: 14px; }
         }
         @media (max-width: 640px) {
-            .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+            .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+            .kpi { padding: 12px; min-width: 0; }
+            .kpi-value { font-size: 21px; overflow-wrap: anywhere; }
+            .kpi-label { font-size: 9px; }
             .site-stats { grid-template-columns: repeat(2, 1fr); }
             .topbar-sub { display: none; }
             .status-pill .status-text { display: none; }
@@ -710,7 +729,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                             <label class="flex items-center space-x-2.5 p-2.5 bg-gray-900/90 rounded-xl border border-gray-800 cursor-pointer">
                                 <input type="checkbox" id="featVoice" class="w-4 h-4 accent-emerald-500">
-                                <span>Live AI Voice Agent</span>
+                                <span>Live AI Voice Agent <span class="text-[10px] text-gray-500">— Live token server se band hota hai</span></span>
                             </label>
                             <label class="flex items-center space-x-2.5 p-2.5 bg-gray-900/90 rounded-xl border border-gray-800 cursor-pointer">
                                 <input type="checkbox" id="featEnhancer" class="w-4 h-4 accent-emerald-500">
@@ -743,7 +762,7 @@
                             </label>
                             <label class="flex items-center space-x-2.5 p-2.5 bg-gray-900/90 rounded-xl border border-gray-800 cursor-pointer">
                                 <input type="checkbox" id="featLiveAlwaysOn" class="w-4 h-4 accent-emerald-500">
-                                <span>Always-On Voice (background)</span>
+                                <span>Always-On Voice (background) <span class="text-[10px] text-gray-500">— sirf Android app par asar, server gate nahi</span></span>
                             </label>
                         </div>
                         <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-xs transition mt-2">
@@ -1139,8 +1158,8 @@
 
     <!-- MODAL 1: USER EDIT & CREDIT FULL CONTROL MODAL -->
     <!-- ============================================================== -->
-    <div id="userModal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden">
-        <div class="glass-card w-full max-w-lg rounded-2xl border border-gray-700 p-6 shadow-2xl overflow-y-auto max-h-[92vh] custom-scroll">
+    <div id="userModal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" aria-labelledby="modalUsername">
+        <div class="glass-card w-full max-w-lg rounded-2xl border border-gray-700 p-6 shadow-2xl overflow-y-auto max-h-[92vh] max-h-[92dvh] custom-scroll">
             <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-4">
                 <div class="flex items-center space-x-2">
                     <span class="w-8 h-8 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center font-black">
@@ -1273,7 +1292,7 @@
     <!-- ============================================================== -->
     <!-- MODAL 2: CREDIT AUDIT TRAIL MODAL -->
     <!-- ============================================================== -->
-    <div id="auditModal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden">
+    <div id="auditModal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" aria-labelledby="auditModalTitle">
         <div class="glass-card w-full max-w-xl rounded-2xl border border-gray-700 p-6 shadow-2xl">
             <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-4">
                 <div>
@@ -1296,7 +1315,7 @@
     <!-- destructive actions silently never ran. This modal is driven   -->
     <!-- by adminConfirm() below; z-70 so it also works above userModal. -->
     <!-- ============================================================== -->
-    <div id="adminConfirmModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" onclick="if(event.target===this)adminConfirmAnswer(false)">
+    <div id="adminConfirmModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" onclick="if(event.target===this)adminConfirmAnswer(false)">
         <div class="glass-card w-full max-w-sm rounded-2xl border border-gray-700 p-6 shadow-2xl">
             <p id="adminConfirmMsg" class="text-sm text-white font-bold mb-5 break-all"></p>
             <div class="flex items-center justify-end space-x-2">
@@ -1313,7 +1332,7 @@
     <!-- adminConfirmModal (no native dialogs). The password is typed  -->
     <!-- twice, sent once, then cleared — it is NEVER shown after save.-->
     <!-- ============================================================== -->
-    <div id="setPasswordModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" onclick="if(event.target===this)closeSetPasswordModal()">
+    <div id="setPasswordModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" onclick="if(event.target===this)closeSetPasswordModal()">
         <div class="glass-card w-full max-w-sm rounded-2xl border border-gray-700 p-6 shadow-2xl">
             <p class="text-sm text-white font-bold mb-1">Set new password</p>
             <p id="setPasswordWho" class="text-xs text-gray-400 mb-4 break-all"></p>
@@ -1344,8 +1363,8 @@
     <!-- POST /api/admin/user/update. Web rows: name + status via       -->
     <!-- PATCH /api/web/admin/users/:id.                                -->
     <!-- ============================================================== -->
-    <div id="webUserEditModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" onclick="if(event.target===this)closeWebUserEdit()">
-        <div class="glass-card w-full max-w-md rounded-2xl border border-gray-700 p-6 shadow-2xl overflow-y-auto max-h-[92vh] custom-scroll">
+    <div id="webUserEditModal" class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" onclick="if(event.target===this)closeWebUserEdit()">
+        <div class="glass-card w-full max-w-md rounded-2xl border border-gray-700 p-6 shadow-2xl overflow-y-auto max-h-[92vh] max-h-[92dvh] custom-scroll">
             <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-4">
                 <div>
                     <h3 class="text-sm font-bold text-white" id="webEditTitle">Edit user</h3>
@@ -1936,6 +1955,12 @@
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && _adminConfirmResolve) adminConfirmAnswer(false);
             if (e.key === 'Escape' && _setPasswordTarget) closeSetPasswordModal();
+            // Modal Escape (2026-12-31): jo modal khula ho wahi band.
+            if (e.key === 'Escape') {
+                if (!document.getElementById('webUserEditModal').classList.contains('hidden')) closeWebUserEdit();
+                else if (!document.getElementById('auditModal').classList.contains('hidden')) closeAuditModal();
+                else if (!document.getElementById('userModal').classList.contains('hidden')) closeUserModal();
+            }
         });
 
         // ADMIN SET PASSWORD (2026-12-06): in-page password modal (same

@@ -70,7 +70,7 @@ function refreshTtlDays() {
 // generateToken). Sirf mint hota hai, User.token par save NAHI hota —
 // Android stored token untouched rehta hai.
 function bearerTokenFor(user) {
-    return authController.generateToken(user.username);
+    return authController.generateToken(user.username, user.tokenVersion);
 }
 
 function wantsBodyTokens(req) {
@@ -97,7 +97,7 @@ function sha256Hex(value) {
 
 function signAccessToken(user) {
     return jwt.sign(
-        { username: user.username, sub: user.username, role: 'user', typ: 'pwa-access' },
+        { username: user.username, sub: user.username, role: 'user', typ: 'pwa-access', tv: Number(user.tokenVersion) || 0 },
         require('../config/env').JWT_SECRET,
         { expiresIn: `${accessTtlMinutes()}m` }
     );
@@ -257,8 +257,9 @@ function createPwaAuthHandlers(deps = {}) {
             // AUDIT F6: ajnabi Origin se refresh (CSRF forced-logout)
             // session nahi marega — sirf ye request rukegi.
             const origin = String(req.headers.origin || '');
-            const allowedOrigins = ['https://kammal.groups.id', 'https://kamaal-fullstack-ten.vercel.app', 'https://mozammil229.github.io', 'https://kamaal-patcher-antigravity.vercel.app'];
-            if (origin && !allowedOrigins.includes(origin) && process.env.NODE_ENV === 'production') {
+            // SECURITY M4: sirf locked origins (testing default band).
+            const { isAllowedOrigin } = require('../utils/allowedOrigins');
+            if (origin && !isAllowedOrigin(origin) && process.env.NODE_ENV === 'production') {
                 return res.status(403).json({ success: false, error: GENERIC_SESSION_ERROR });
             }
             if (row.deviceHash && !device.deviceHash) {
@@ -506,6 +507,11 @@ function createPwaAuthHandlers(deps = {}) {
             if (user.status === 'banned') {
                 return res.status(403).json({ success: false, error: 'Account banned.' });
             }
+            // SECURITY M1: reset ke baad ka purana token exchange se
+            // naya session nahi bana sakta.
+            if ((Number(decoded.tv) || 0) !== (Number(user.tokenVersion) || 0)) {
+                return res.status(401).json({ success: false, error: GENERIC_SESSION_ERROR });
+            }
             const device = deviceFromRequest(req);
             const familyId = crypto.randomUUID();
             await issueSession(res, req, user, familyId, device.deviceHash);
@@ -557,6 +563,14 @@ function createPwaAuthHandlers(deps = {}) {
                     { userId: user._id },
                     { $set: { revokedAt: new Date() } }
                 );
+                // SECURITY M1: tokenVersion bump — saare purane
+                // bearer/access tokens (Android sameet) mar jate
+                // hain, sirf refresh family nahi. Stored token saaf.
+                await UserModel.updateOne(
+                    { _id: user._id },
+                    { $inc: { tokenVersion: 1 }, $set: { token: '' } }
+                );
+                if (user.token) await revokeToken(user.token, 'pwa_logout_everywhere');
             }
             const access = currentAccessToken(req);
             if (access) await revokeToken(access, 'pwa_logout_everywhere');

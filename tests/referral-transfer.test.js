@@ -133,7 +133,7 @@ describe('R1 referral + R2 transfer', () => {
         const me = await call('GET', '/api/referral/me', tokenA);
         assert.equal(me.status, 200, JSON.stringify(me.json));
         assert.equal(me.json.code, codeA);
-        assert.equal(me.json.link, `https://kamaal-patcher-antigravity.vercel.app/?ref=${codeA}`);
+        assert.equal(me.json.link, `https://kammal.groups.id/?ref=${codeA}`);
         assert.equal(me.json.referredCount, 1);
         assert.equal(me.json.successfulReferrals, 1);
         assert.equal(me.json.creditsEarned, 5);

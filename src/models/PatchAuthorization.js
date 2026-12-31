@@ -62,6 +62,11 @@ const patchAuthorizationSchema = new mongoose.Schema({
     // can tell "still deducting" (409) from "crashed unpaid" (recover).
     // No defaults on purpose: defaults would erase the legacy distinction.
     paidAt: { type: Date },
+    // LIVE MINT GATE (2026-12-31): live_call hold par pehla mint kab
+    // claim hua. Aik hold = aik call; mint baghair hold nahi, aur
+    // confirm se pehle doosra mint nahi. Paid hold par session
+    // window ke andar reconnect re-mint jaiz hai (Android rasta).
+    liveMintClaimAt: { type: Date, default: null },
     commitClaimAt: { type: Date },
     createdAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true, index: true }

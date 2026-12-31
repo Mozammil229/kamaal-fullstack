@@ -163,15 +163,20 @@ function toSafeUser(u) {
         referralCode: u.referralCode,
         customPrompt: u.customPrompt,
         stats: u.stats,
-        token: u.token,
+        // SECURITY M2 (2026-12-31): token user object mein NAHI —
+        // /api/me se live session token leak hota tha. Login/register
+        // jawab mein token alag top-level field rehta hai.
         lastActiveAt: u.lastActiveAt,
         createdAt: u.createdAt
     };
 }
 
-function generateToken(username) {
+// SECURITY M1 (2026-12-31): tv = user.tokenVersion us waqt ka.
+// Reset/logout-everywhere par version barhta hai aur purane tokens
+// authenticateUser mein mar jate hain.
+function generateToken(username, tokenVersion = 0) {
     return jwt.sign(
-        { username, sub: username, role: 'user' },
+        { username, sub: username, role: 'user', tv: Number(tokenVersion) || 0 },
         env.JWT_SECRET,
         { expiresIn: '30d' }
     );
@@ -402,7 +407,12 @@ async function register(req, res) {
                     // R1: deviceHash is the strongest duplicate-account key;
                     // displayId next; applyReferralFor falls back to the
                     // per-user key for web registers carrying neither.
+                    // REFERRAL M1: device header/body deviceId bhi fraud
+                    // key hai (hash shuda) — web register par bhi aik
+                    // device se baar baar referral nahi milega.
                     kamalId: String(deviceHash || displayId || '').trim()
+                        || (() => { const d = String(req.headers['x-kamaal-device-id'] || deviceId || '').trim().slice(0, 128);
+                            return d ? 'device:' + crypto.createHash('sha256').update(d).digest('hex') : ''; })()
                 });
                 referralApplied = applied.ok === true;
             } catch (_) { /* referral is best-effort */ }
@@ -413,6 +423,17 @@ async function register(req, res) {
         try {
             require('../services/whatsappService').notifyUserWhatsApp(newUser, 'welcome', {});
         } catch (_) { /* notifications never fail registration */ }
+
+        // BUGHUNTER H7 (2026-12-31): register par bhi PWA cookie
+        // session (refresh family 90+ din) + device link, bilkul
+        // login ki tarah — naya user pehle din se session-save mein.
+        // Best-effort: cookie fail ho to register nahi rukta.
+        try {
+            const { issueSessionForUser } = require('./pwaAuthController');
+            await issueSessionForUser(res, req, newUser);
+        } catch (e) {
+            console.warn('Register: PWA cookie session issuance failed:', e.message);
+        }
 
         return res.json({
             success: true,
@@ -509,7 +530,7 @@ async function login(req, res) {
         // v91 (BugHunter DB P0-3): the token is signed from the RESOLVED
         // user.username — the old code signed the raw identifier before the
         // lookup, so email/phone logins minted unusable tokens.
-        const token = generateToken(user.username);
+        const token = generateToken(user.username, user.tokenVersion);
         // v91 (BugHunter DB P1-13): targeted $set instead of whole-doc save()
         // — save() revalidates every path, so a legacy out-of-enum document
         // made login 500 forever.
@@ -690,7 +711,7 @@ async function googleLogin(req, res) {
             return res.status(403).json({ success: false, error: `Account Suspended: ${user.banReason || 'Policy violation'}` });
         }
 
-        const token = generateToken(user.username);
+        const token = generateToken(user.username, user.tokenVersion);
         await User.updateOne({ _id: user._id }, { $set: { token, lastActiveAt: new Date() } });
         user.token = token;
 

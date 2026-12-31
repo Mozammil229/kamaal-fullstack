@@ -304,7 +304,7 @@ describe('flowController.generateFlow (stubbed deps)', () => {
         assert.equal(res.body.success, true);
         assert.equal(res.body.type, 'flow');
         assert.deepEqual(validateFlowShape(res.body.flow), []);
-        assert.equal(res.body.model, 'gemini-3.6-flash');
+        assert.equal(res.body.model, 'gemini-3.5-flash-lite'); // 2026-12-31 lite migration: default yahi hai
         // The provider got the SERVER-BUILT prompt, never a client one:
         // the request carried no systemInstruction/systemPrompt field.
         assert.equal(calls.generate.length, 1);

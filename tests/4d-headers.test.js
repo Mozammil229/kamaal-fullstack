@@ -291,7 +291,7 @@ test('4D-CORS: no "*" origin in the CORS config; no-Origin requests still allowe
     // Strip comments: the 4A header comment quotes the OLD origin:'*' config.
     const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!/origin:\s*'\*'/.test(code), "CORS config must not contain origin:'*'");
-    assert.ok(src.includes('CORS_ALLOWED_ORIGINS.includes(origin)'), 'CORS must use the allowlist');
+    assert.ok(src.includes('allowedOrigins().includes(origin)'), 'CORS must use the allowlist');
     assert.ok(src.includes('if (!origin) return cb(null, true)'), 'no-Origin requests (Android/curl) must stay allowed');
     const r = await req('GET', '/api/health'); // no Origin header
     assert.equal(r.status, 503, 'no-Origin request must reach the handler, not be CORS-blocked');

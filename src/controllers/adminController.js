@@ -227,8 +227,12 @@ async function updateUser(req, res) {
     let creditsNum = null;
     if (credits !== undefined) {
         creditsNum = Number(credits);
-        if (!Number.isFinite(creditsNum)) {
-            return res.status(400).json({ success: false, error: 'Credits must be a finite number.' });
+        // BUGHUNTER M5 (2026-12-31): negative/fractional credits
+        // band — add(-50) balance zero se neeche le jata tha aur
+        // fractional balance ledger ko kharab karta tha. Credits
+        // hamesha poora number, 0 ya zyada (hadd 10,000,000).
+        if (!Number.isFinite(creditsNum) || !Number.isInteger(creditsNum) || creditsNum < 0 || creditsNum > 10000000) {
+            return res.status(400).json({ success: false, error: 'Credits poora number hona chahiye, 0 se 10,000,000 ke beech.' });
         }
     }
     let mappedPlan = null;
@@ -285,10 +289,12 @@ async function updateUser(req, res) {
                 creditsDelta = creditsNum;
             } else if (creditAction === 'deduct') {
                 pipeline = [{ $set: { credits: { $max: [0, { $subtract: ['$credits', creditsNum] }] } } }];
-                creditsDelta = -creditsNum;
+                // BUGHUNTER M5: ledger delta asal — balance se zyada
+                // deduct par delta sirf utna jitna asal kata.
+                creditsDelta = -Math.min(creditsNum, Math.max(0, oldCredits));
             } else {
                 set.credits = Math.max(0, creditsNum);
-                creditsDelta = creditsNum - oldCredits;
+                creditsDelta = set.credits - oldCredits;
             }
         }
 
@@ -354,24 +360,29 @@ async function updateUser(req, res) {
             await Device.updateMany(
                 { userId: finalUser._id },
                 { $set: { sessionFamilyId: '', revokedAt: now } });
+            // SECURITY M1: tokenVersion bump — purani device ke
+            // saare bearer tokens bhi mar jayein.
+            await User.updateOne({ _id: finalUser._id }, { $set: { token: '' }, $inc: { tokenVersion: 1 } });
             if (finalUser.token) {
-                await User.updateOne({ _id: finalUser._id }, { $set: { token: '' } });
                 await revokeToken(finalUser.token, 'admin_device_reset');
                 finalUser.token = '';
             }
         }
 
-        if (creditsDelta !== 0) {
+        // BUGHUNTER M5: ledger mein asal delta (final - purana),
+        // andaza nahi.
+        const actualDelta = creditsNum !== null ? (Number(finalUser.credits) || 0) - oldCredits : 0;
+        if (actualDelta !== 0) {
             // Audit row is best-effort (BugHunter backend F7).
             try {
                 await Transaction.create({
                     username: finalUser.username,
-                    type: creditsDelta > 0 ? 'admin_grant' : 'admin_deduct',
-                    creditsChange: creditsDelta,
+                    type: actualDelta > 0 ? 'admin_grant' : 'admin_deduct',
+                    creditsChange: actualDelta,
                     newBalance: finalUser.credits,
                     plan: finalUser.proPlan,
                     planExpiry: finalUser.planExpiry,
-                    description: adminNote || `Admin credit update (${creditsDelta > 0 ? '+' : ''}${creditsDelta})`,
+                    description: adminNote || `Admin credit update (${actualDelta > 0 ? '+' : ''}${actualDelta})`,
                     adminUser: req.adminUser || '👑 Master Admin'
                 });
             } catch (e) {
@@ -446,7 +457,7 @@ async function setUserPassword(req, res) {
         const passwordHash = hashPassword(newPassword);
         if (isApp) {
             const oldToken = doc.token;
-            await User.updateOne({ _id: doc._id }, { $set: { passwordHash, token: '' } });
+            await User.updateOne({ _id: doc._id }, { $set: { passwordHash, token: '', passwordChangedAt: new Date() }, $inc: { tokenVersion: 1 } }); // SECURITY M1: purane tokens mar jayein
             // Revoke ALL sessions: every PWA refresh family + the stored
             // Android JWT (same as the OTP reset flow).
             await RefreshToken.updateMany({ userId: doc._id }, { $set: { revokedAt: new Date() } });

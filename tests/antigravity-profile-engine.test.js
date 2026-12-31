@@ -92,7 +92,13 @@ describe('Profile + engine endpoints', () => {
     });
 
     it('engine key: authenticated request returns the 32-byte key + keyId, no-store', async () => {
-        const { status, headers, json } = await call('GET', '/api/engine/key', tokenA);
+        // SECURITY M6 (2026-12-31): key sirf valid patch hold par —
+        // pehle authorize, phir hold token ke saath key.
+        const noHold = await call('GET', '/api/engine/key', tokenA);
+        assert.equal(noHold.status, 403);
+        const auth = await call('POST', '/api/authorize-patch', tokenA, { requestId: 'engine-key-test-1' });
+        assert.equal(auth.status, 200, JSON.stringify(auth.json));
+        const { status, headers, json } = await call('GET', `/api/engine/key?authToken=${encodeURIComponent(auth.json.authToken)}`, tokenA);
         assert.equal(status, 200, JSON.stringify(json));
         assert.equal(json.success, true);
         assert.equal(Buffer.from(json.key, 'base64').length, 32);
@@ -106,7 +112,8 @@ describe('Profile + engine endpoints', () => {
         const saved = env.ENGINE_ENCRYPTION_KEY;
         env.ENGINE_ENCRYPTION_KEY = '';
         try {
-            const { status, json } = await call('GET', '/api/engine/key', tokenA);
+            const auth = await call('POST', '/api/authorize-patch', tokenA, { requestId: 'engine-key-test-2' });
+            const { status, json } = await call('GET', `/api/engine/key?authToken=${encodeURIComponent(auth.json.authToken)}`, tokenA);
             assert.equal(status, 503);
             assert.equal(json.key, undefined);
         } finally {

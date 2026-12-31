@@ -4,6 +4,8 @@ const aiController = require('../controllers/aiController');
 const memoryController = require('../controllers/memoryController');
 const extractController = require('../controllers/extractController');
 const { authenticateUser } = require('../middleware/auth');
+const { evictBuckets } = require('../middleware/rateLimit');
+const { clientIp } = require('../utils/clientIp');
 
 // SECURITY FIX (#6) + PHASE H: AI chat burns free-tier quota on the owner's
 // providers (including the caller's own custom key). Require a valid user JWT
@@ -12,7 +14,7 @@ const { authenticateUser } = require('../middleware/auth');
 // serverless instances each keep their own.
 const aiChatBuckets = new Map();
 function aiChatRateLimit(req, res, next) {
-    const key = req.user?.username || req.ip || 'unknown';
+    const key = req.user?.username || clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 20; // PHASE H: 20 AI messages/min per user (was 30)
@@ -20,7 +22,7 @@ function aiChatRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     aiChatBuckets.set(key, entry);
-    if (aiChatBuckets.size > 5000) aiChatBuckets.clear();
+    evictBuckets(aiChatBuckets, { windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Rate limit exceeded. Please slow down.' });
@@ -44,7 +46,7 @@ router.post('/ai/chat', authenticateUser, aiChatRateLimit, aiController.chat);
 // "generation unavailable" copy.
 const flowBuckets = new Map();
 function flowGenerateRateLimit(req, res, next) {
-    const key = req.user?.username || req.ip || 'unknown';
+    const key = req.user?.username || clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 20;
@@ -52,7 +54,7 @@ function flowGenerateRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     flowBuckets.set(key, entry);
-    if (flowBuckets.size > 5000) flowBuckets.clear();
+    evictBuckets(flowBuckets, { windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Rate limit exceeded. Please slow down.' });
@@ -67,7 +69,7 @@ router.post('/flow/generate', authenticateUser, flowGenerateRateLimit, flowContr
 // but a mint is cheap and a tight bucket stops quota burn from a loop.
 const liveTokenBuckets = new Map();
 function liveTokenRateLimit(req, res, next) {
-    const key = req.user?.username || req.ip || 'unknown';
+    const key = req.user?.username || clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 10;
@@ -75,7 +77,7 @@ function liveTokenRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     liveTokenBuckets.set(key, entry);
-    if (liveTokenBuckets.size > 5000) liveTokenBuckets.clear();
+    evictBuckets(liveTokenBuckets, { windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Too many Live token requests. Please wait a moment.' });
@@ -111,7 +113,7 @@ router.post('/ai/memory/settings', authenticateUser, memoryController.updateSett
 // by one client.
 const extractBuckets = new Map();
 function extractRateLimit(req, res, next) {
-    const key = req.user?.username || req.ip || 'unknown';
+    const key = req.user?.username || clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 20;
@@ -119,7 +121,7 @@ function extractRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     extractBuckets.set(key, entry);
-    if (extractBuckets.size > 5000) extractBuckets.clear();
+    evictBuckets(extractBuckets, { windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Rate limit exceeded. Please slow down.' });

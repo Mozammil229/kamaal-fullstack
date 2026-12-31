@@ -71,7 +71,8 @@ async function getRewardCredits() {
 // R1: public referral link (FE captures ?ref=CODE, persists it, applies at
 // register — attribution survives install/first launch; iOS Safari has no
 // install confirmation, so first-launch signup IS the verification).
-const REFERRAL_LINK_BASE = process.env.REFERRAL_LINK_BASE || 'https://kamaal-patcher-antigravity.vercel.app/';
+// SECURITY M4: referral link default asal public site.
+const REFERRAL_LINK_BASE = process.env.REFERRAL_LINK_BASE || 'https://kammal.groups.id/';
 function referralLink(code) {
     return `${REFERRAL_LINK_BASE.replace(/\/$/, '')}/?ref=${encodeURIComponent(code)}`;
 }
@@ -164,12 +165,24 @@ async function findReferrer(rawCode) {
  * registration or crash the endpoint; callers decide the HTTP shape.
  */
 async function applyReferralFor({ code, user, kamalId }) {
+    // BUGHUNTER H5: referralSystem flag OFF ho to grant band.
+    try {
+        const { gateConfig, flagOff } = require('../middleware/featureGate');
+        if (flagOff(await gateConfig(), 'referralSystem')) {
+            return { ok: false, status: 403, error: 'Refer & Earn abhi band hai. Thodi der baad try karein.' };
+        }
+    } catch (_) { /* config blip par purana rasta */ }
     const referrer = await findReferralFor(code);
     if (!referrer) {
         return { ok: false, status: 404, error: 'Yeh referral code ghalat hai. Code dobara check karo.' };
     }
     if (String(referrer._id) === String(user._id)) {
         return { ok: false, status: 400, error: 'Apna khud ka referral code use nahi kar sakte.' };
+    }
+    // REFERRAL M1 (2026-12-31): banned account ko grant nahi —
+    // na referrer banned ho, na naya user.
+    if (referrer.status === 'banned' || user.status === 'banned') {
+        return { ok: false, status: 403, error: 'Is account par referral apply nahi ho sakta.' };
     }
     // R1 (2026-12-05): device identity when available (deviceHash/displayId
     // from register — duplicate-account guard); otherwise the referred
@@ -336,7 +349,18 @@ async function applyReferral(req, res) {
         if (!code || !String(code).trim()) {
             return res.status(400).json({ success: false, error: 'Referral code likho.' });
         }
-        const result = await applyReferralFor({ code, user, kamalId: user.displayKamalId });
+        // REFERRAL M1: code sirf NAYE account par (register ke 7
+        // din andar) — purane accounts aik doosray ke code laga kar
+        // farming na karein. Register par apply hamesha naya hota
+        // hai, 5+5 barqarar hai.
+        const ageMs = Date.now() - new Date(user.createdAt || Date.now()).getTime();
+        if (ageMs > 7 * 24 * 60 * 60 * 1000) {
+            return res.status(403).json({ success: false, error: 'Referral code sirf naye account par lagta hai (register ke 7 din andar).' });
+        }
+        const deviceHdr = String(req.headers['x-kamaal-device-id'] || req.body?.deviceId || '').trim().slice(0, 128);
+        const kamalId = user.displayKamalId
+            || (deviceHdr ? 'device:' + crypto.createHash('sha256').update(deviceHdr).digest('hex') : '');
+        const result = await applyReferralFor({ code, user, kamalId });
         if (!result.ok) {
             return res.status(result.status).json({ success: false, error: result.error });
         }

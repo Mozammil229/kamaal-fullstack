@@ -21,8 +21,12 @@ const socialController = require('../controllers/socialController');
 const { authenticateUser } = require('../middleware/auth');
 const { upload } = require('../middleware/socialUpload');
 const { rateLimit } = require('../middleware/rateLimit');
+const { requireFeature } = require('../middleware/featureGate');
 
 router.use(authenticateUser);
+// BUGHUNTER H5: communityChat flag asal gate — /social/* band ho to
+// 403. /user/fcm-token community nahi, wo chalta rehta hai.
+router.use('/social', requireFeature('communityChat', 'Community Chat'));
 
 // ZD-BE-06 (2026-12-06): general per-user bound on the social surface
 // (polling-friendly; the stricter 30/hr WRITE limit stays in

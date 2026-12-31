@@ -116,6 +116,19 @@ const UserSchema = new mongoose.Schema({
         vidvipExports: { type: Number, default: 0 },
         totalBandwidthBytes: { type: Number, default: 0 }
     },
+    // SECURITY M1 (2026-12-31): tokenVersion — password reset /
+    // admin set-password / logout-everywhere / device reset par +1
+    // hota hai; JWT ka tv claim is se mel na khaye to token mar
+    // jata hai (purane bearer tokens zinda nahi rehte). Legacy rows
+    // mein field nahi = 0, aur tv-baghair purana token bhi 0 gina
+    // jata hai — pehle bump tak chalta hai, us ke baad relogin.
+    tokenVersion: { type: Number, default: 0 },
+    passwordChangedAt: { type: Date, default: null },
+    // LIVE QUOTA (2026-12-31): roz ke Live mint gin-ti (PKT tareekh).
+    // Free/Trial 1 mint/day (10 min session window), Premium 12/day
+    // (2 ghante). Reconnect re-mint gin-ti nahi barhata.
+    liveUsageDate: { type: String, default: '' },
+    liveMintsToday: { type: Number, default: 0 },
     lastActiveAt: { type: Date, default: Date.now },
     createdAt: { type: Date, default: Date.now }
 });

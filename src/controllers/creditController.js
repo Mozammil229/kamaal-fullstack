@@ -511,6 +511,19 @@ async function authorizeHold(req, res, purpose) {
     const target = req.user?.username;
     if (!target) return res.status(401).json({ authorized: false, error: 'Authentication required.' });
 
+    // BUGHUNTER H5 (2026-12-31): maintenance freeze + videoPatching
+    // flag authorize par bhi — logged-in user freeze mein kharcha
+    // na kare, admin patching band kare to server bhi band.
+    {
+        const { gateConfig, maintenanceBlock, flagOff } = require('../middleware/featureGate');
+        const conf = await gateConfig();
+        const maint = maintenanceBlock(conf);
+        if (maint) return res.status(503).json({ success: false, authorized: false, error: maint, code: 'MAINTENANCE' });
+        if (purpose === 'patch' && flagOff(conf, 'videoPatching')) {
+            return res.status(403).json({ success: false, authorized: false, error: 'Video patching abhi band hai. Thodi der baad try karein.', code: 'FEATURE_OFF' });
+        }
+    }
+
     const PatchAuthorization = require('../models/PatchAuthorization');
     const crypto = require('crypto');
     const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.length <= 80
@@ -549,6 +562,21 @@ async function authorizeHold(req, res, purpose) {
             if (purpose === 'patch') {
                 const { fileSizeVerdict, methodDisplayName, isKnownMethod, canonicalMethodId: toCanonicalMethodId } = require('../patch/pwaMethods');
                 const rawMethodId = typeof req.body?.methodId === 'string' ? req.body.methodId.trim() : '';
+                // BUGHUNTER H3 (2026-12-31): PWA se aane wali request
+                // (Origin groups.id ya x-kamaal-client: web) par
+                // methodId lazmi hai — baghair method ke sasta hold
+                // bana kar Premium darja chalana band. Android
+                // (Origin nahi, client header nahi) pehle ki tarah
+                // {requestId} se authorize kar sakta hai.
+                const originHdr = String(req.headers?.origin || '');
+                const clientHdr = String(req.headers?.['x-kamaal-client'] || '').trim().toLowerCase();
+                if (!rawMethodId && (originHdr === 'https://kammal.groups.id' || clientHdr === 'web')) {
+                    return res.status(400).json({
+                        authorized: false,
+                        code: 'METHOD_REQUIRED',
+                        error: 'Patch method select karo, phir try karo.'
+                    });
+                }
                 // Trim + alias -> internal id ONCE; premium/disabled
                 // checks and the stored hold all use the canonical id,
                 // so ' kammal-method-1 ' cannot bypass an OFF method.
@@ -711,6 +739,9 @@ async function authorizeHold(req, res, purpose) {
                             if ((existing.purpose || 'patch') !== purpose) {
                                 return res.status(409).json({ success: false, authorized: false, error: 'requestId already used for another authorization.' });
                             }
+                            if (purpose === 'patch' && ((existing.methodId || '') !== canonicalMethodId || (Number(existing.creditCost) || 1) !== creditCost)) {
+                                return res.status(409).json({ success: false, authorized: false, code: 'REQUEST_ID_MISMATCH', error: 'Ye request pehle kisi aur method ke liye use ho chuki hai. Dobara try karo.' });
+                            }
                             const held = await countLiveHolds(target);
                             return authorizeResponse(
                                 existing, user.credits,
@@ -725,6 +756,12 @@ async function authorizeHold(req, res, purpose) {
                 return authorizeResponse(row || { token: authToken, trialFree, watermarkRequired, offerFree }, credits, creditsAvailable, creditsHeld, offerFree ? { offerFree: true, newYearOffer: await newYearOfferForUser(user) } : {});
             };
 
+            // BUGHUNTER H3: idempotent requestId sirf tab wahi hold
+            // wapas kare jab methodId + creditCost bhi mel khayein —
+            // sasta (1 credit) hold Premium (6) par reuse band.
+            const idempotentMismatch = (row) => purpose === 'patch'
+                && ((row.methodId || '') !== canonicalMethodId || (Number(row.creditCost) || 1) !== creditCost);
+
             // Idempotent per requestId (v148, inside the mutex): parallel
             // retries return the SAME hold; a requestId minted for the
             // other purpose is a 409, never a cross-purpose token.
@@ -738,6 +775,9 @@ async function authorizeHold(req, res, purpose) {
                     // ulta, kabhi wapas nahi milta — 409.
                     if ((existing.purpose || 'patch') !== purpose) {
                         return res.status(409).json({ success: false, authorized: false, error: 'requestId already used for another authorization.' });
+                    }
+                    if (idempotentMismatch(existing)) {
+                        return res.status(409).json({ success: false, authorized: false, code: 'REQUEST_ID_MISMATCH', error: 'Ye request pehle kisi aur method ke liye use ho chuki hai. Dobara try karo.' });
                     }
                     const held = await countLiveHolds(target);
                     return await authorizeResponse(
@@ -1256,6 +1296,19 @@ async function confirmHold(req, res, purpose) {
     const authToken = typeof req.body?.authToken === 'string' ? req.body.authToken.trim() : '';
     if (!authToken) return res.status(400).json({ success: false, confirmed: false, error: 'authToken is required.' });
 
+    // BUGHUNTER H5: freeze mein confirm (kharcha) bhi band. Hold
+    // freeze khatam honay tak zinda rahe to wahi confirm chalega;
+    // expire ho jaye to credit kata hi nahi tha.
+    {
+        const { gateConfig, maintenanceBlock, flagOff } = require('../middleware/featureGate');
+        const conf = await gateConfig();
+        const maint = maintenanceBlock(conf);
+        if (maint) return res.status(503).json({ success: false, confirmed: false, error: maint, code: 'MAINTENANCE' });
+        if (purpose === 'patch' && flagOff(conf, 'videoPatching')) {
+            return res.status(403).json({ success: false, confirmed: false, error: 'Video patching abhi band hai. Thodi der baad try karein.', code: 'FEATURE_OFF' });
+        }
+    }
+
     try {
         const result = await commitHold(username, authToken, purpose);
         if (result.outcome === 'paid' || result.outcome === 'trial' || result.outcome === 'offer') {
@@ -1392,6 +1445,18 @@ async function releaseHold(req, res, purpose) {
         if (!isLive) deleteFilter.method = '';
         const released = await PatchAuthorization.findOneAndDelete(deleteFilter);
         if (released) {
+            // LIVE QUOTA: mint claim shuda hold setup se pehle
+            // release ho to roz-wali gin-ti wapas — nakam call din
+            // ka quota na khaye.
+            if (isLive && released.liveMintClaimAt) {
+                try {
+                    const { pktDateString } = require('../services/newYearOffer');
+                    await User.updateOne(
+                        { username, liveUsageDate: pktDateString(), liveMintsToday: { $gt: 0 } },
+                        { $inc: { liveMintsToday: -1 } }
+                    );
+                } catch (_) { /* quota rollback best-effort */ }
+            }
             if (isVidvip) {
                 return res.json({ success: true, released: true });
             }
@@ -1768,6 +1833,16 @@ async function submitPaymentProof(req, res) {
     if (!screenshot.ok) {
         return res.status(400).json({ success: false, error: screenshot.error });
     }
+    // BUGHUNTER H5: freeze + paymentUpload flag payment par bhi.
+    {
+        const { gateConfig, maintenanceBlock, flagOff } = require('../middleware/featureGate');
+        const conf = await gateConfig();
+        const maint = maintenanceBlock(conf);
+        if (maint) return res.status(503).json({ success: false, error: maint, code: 'MAINTENANCE' });
+        if (flagOff(conf, 'paymentUpload')) {
+            return res.status(403).json({ success: false, error: 'Payment upload abhi band hai. Thodi der baad try karein.', code: 'FEATURE_OFF' });
+        }
+    }
     await connectToDatabase();
     // v91 (BugHunter backend F22): the 503 guard its siblings have.
     if (!isDbConnected()) {
@@ -1912,5 +1987,8 @@ module.exports = {
     SCREENSHOT_MAX_CHARS,
     // NEW YEAR OFFER: patchController legacy recipe path ke liye.
     _commitHold: commitHold,
+    _countLiveHolds: countLiveHolds,
+    _acquireHoldLock: acquireHoldLock,
+    _releaseHoldLock: releaseHoldLock,
     _newYearOfferForUser: newYearOfferForUser
 };

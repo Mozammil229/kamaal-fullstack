@@ -183,9 +183,14 @@ async function getSupportMessages(req, res) {
 // Send Support Message (BH-4 FIX: authenticated; sender from JWT only.)
 async function sendSupportMessage(req, res) {
     await connectToDatabase();
-    const { deviceId, message } = req.body;
+    // BUGHUNTER H4 (2026-12-31): {text} shape bhi qabool hai
+    // ({message} barqarar, {body} bhi) — PWA text bhejta tha aur
+    // message hamesha 400 hota tha. deviceId optional hai; login
+    // hai to sender JWT se banta hai.
+    const { deviceId } = req.body || {};
+    const message = (req.body && (req.body.message ?? req.body.text ?? req.body.body)) || '';
     const sender = req.user?.username || 'User';
-    if (!message) return res.status(400).json({ success: false, error: 'Message required.' });
+    if (!String(message).trim()) return res.status(400).json({ success: false, error: 'Message required.' });
     if (String(message).length > 4000) return res.status(400).json({ success: false, error: 'Message is too long (max 4000 characters).' });
 
     try {

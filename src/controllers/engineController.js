@@ -41,7 +41,41 @@ async function getEngineKey(req, res) {
     const username = req.user?.username;
     if (!username) return res.status(401).json({ success: false, error: 'Authentication required.' });
 
+    // SECURITY M6 (2026-12-31): engine key sirf valid patch hold +
+    // method haq par. Pehle koi bhi login user key le sakta tha.
+    // Hold token header x-patch-auth-token ya query authToken se
+    // aata hai; hold zinda (unused, unexpired, patch purpose) hona
+    // chahiye, aur Premium method par user ka Premium haq bhi
+    // dobara check hota hai (Trial != Premium). Deployed PWA bundle
+    // mein is endpoint ka caller nahi mila (2026-12-31 grep) — gate
+    // sakht hai, asal patch flow authorize ke baad hi key mangega.
     try {
+        const holdToken = String(req.headers['x-patch-auth-token'] || req.query?.authToken || '').trim();
+        if (!holdToken) {
+            return res.status(403).json({ success: false, code: 'ENGINE_HOLD_REQUIRED', error: 'Patch authorize karo, phir engine milega.' });
+        }
+        const { connectToDatabase, isDbConnected } = require('../config/db');
+        await connectToDatabase();
+        if (!isDbConnected()) {
+            return res.status(503).json({ success: false, error: 'Database offline.' });
+        }
+        const PatchAuthorization = require('../models/PatchAuthorization');
+        const hold = await PatchAuthorization.findOne({
+            token: holdToken, username, used: false, expiresAt: { $gt: new Date() }
+        }).lean();
+        if (!hold || (hold.purpose || 'patch') !== 'patch') {
+            return res.status(403).json({ success: false, code: 'ENGINE_HOLD_INVALID', error: 'Patch authorization valid nahi hai. Dobara authorize karo.' });
+        }
+        const { isPremiumMethod } = require('../patch/pwaMethods');
+        if (hold.methodId && isPremiumMethod(hold.methodId)) {
+            const User = require('../models/User');
+            const user = await User.findOne({ username }).lean();
+            const premium = user && require('../services/premiumService').effectivePremium(user)
+                && require('../services/planService').isProActive(user);
+            if (!premium) {
+                return res.status(403).json({ success: false, code: 'NEEDS_PRO', error: 'Ye method sirf Premium members ke liye hai.' });
+            }
+        }
         const keyBuf = parseEngineKey();
         if (!keyBuf) {
             return res.status(503).json({ success: false, error: 'Engine key is not configured on the server.' });

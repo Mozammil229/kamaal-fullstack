@@ -6,6 +6,8 @@ const opsController = require('../controllers/opsController');
 const opsTasksController = require('../controllers/opsTasksController');
 const { requireAdminAuth } = require('../middleware/auth');
 const env = require('../config/env');
+const { evictBuckets } = require('../middleware/rateLimit');
+const { clientIp } = require('../utils/clientIp');
 
 // MULTI-AGENT P1 — ops audit trail routes.
 // POST /api/ops/audit — log one agent action (append-only).
@@ -38,7 +40,7 @@ function opsAuth(req, res, next) {
 // newsRoutes.js / aiRoutes.js — each Vercel instance keeps its own).
 const opsBuckets = new Map();
 function opsRateLimit(req, res, next) {
-    const key = req.ip || 'unknown';
+    const key = clientIp(req);
     const now = Date.now();
     const windowMs = 60 * 1000;
     const max = 120; // 120 ops writes/reads per min per IP — internal use
@@ -46,7 +48,7 @@ function opsRateLimit(req, res, next) {
     if (!entry || now - entry.start > windowMs) entry = { start: now, count: 0 };
     entry.count += 1;
     opsBuckets.set(key, entry);
-    if (opsBuckets.size > 5000) opsBuckets.clear();
+    evictBuckets(opsBuckets, { windowMs, now, keepKey: key });
     if (entry.count > max) {
         res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.start + windowMs - now) / 1000)))); // 4D (W4): every 429 carries Retry-After (seconds until this bucket resets).
         return res.status(429).json({ success: false, error: 'Rate limit exceeded. Please slow down.' });

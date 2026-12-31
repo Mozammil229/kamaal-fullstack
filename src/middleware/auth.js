@@ -4,6 +4,7 @@ const env = require('../config/env');
 const RevokedToken = require('../models/RevokedToken');
 const { isDbConnected } = require('../config/db');
 const { parseCookies, ACCESS_COOKIE, ADMIN_COOKIE } = require('../utils/pwaCookies');
+const { clientIp } = require('../utils/clientIp');
 
 // In-memory fallback revocation cache for resilience if DB connection is intermittent.
 // 4A (F-01 residual): the set was unbounded — cap it (FIFO evict oldest) so a
@@ -126,9 +127,18 @@ async function authenticateUser(req, res, next) {
         if (decoded && decoded.username) {
             try {
                 const User = require('../models/User');
-                const u = await User.findOne({ username: decoded.username }).select('status').lean();
+                const u = await User.findOne({ username: decoded.username }).select('status tokenVersion').lean();
                 if (u && u.status === 'banned') {
                     return res.status(403).json({ success: false, error: 'Account banned.' });
+                }
+                // SECURITY M1 (2026-12-31): tv mel lazmi. Password
+                // reset / set-password / logout-everywhere par
+                // tokenVersion barhta hai — us se pehle ke saare
+                // bearer/access tokens yahin mar jate hain. tv-baghair
+                // purana token 0 gina jata hai (pehle bump tak chalta
+                // hai, phir aik bar relogin).
+                if (u && (Number(decoded.tv) || 0) !== (Number(u.tokenVersion) || 0)) {
+                    return res.status(401).json({ success: false, error: 'Session khatam ho gaya hai. Dobara login karein.', code: 'SESSION_REVOKED' });
                 }
             } catch (e) {
                 console.warn('Banned check lookup failed (failing open):', e.message);
@@ -167,8 +177,8 @@ async function optionalAuthenticateUser(req, res, next) {
 // kabhi nahi rukta — sirf nakam koshishen ginti hain.
 const adminFailBuckets = new Map();
 function adminFailKey(req) {
-    const fwd = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
-    return fwd || req.ip || 'unknown';
+    // SECURITY M3: raw x-forwarded-for spoof ho sakta tha — shared helper.
+    return clientIp(req);
 }
 function adminFailCount(req) {
     const e = adminFailBuckets.get(adminFailKey(req));
@@ -182,12 +192,7 @@ function recordAdminFail(req) {
     if (!e || now - e.start > 15 * 60 * 1000) e = { start: now, count: 0 };
     e.count += 1;
     adminFailBuckets.set(key, e);
-    if (adminFailBuckets.size > 5000) {
-        for (const [k, v] of adminFailBuckets) {
-            if (adminFailBuckets.size <= 5000) break;
-            if (now - v.start > 15 * 60 * 1000) adminFailBuckets.delete(k);
-        }
-    }
+    require('./rateLimit').evictBuckets(adminFailBuckets, { windowMs: 15 * 60 * 1000, now, keepKey: key });
 }
 
 async function requireAdminAuth(req, res, next) {

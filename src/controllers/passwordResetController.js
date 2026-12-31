@@ -197,9 +197,12 @@ function createPasswordResetHandlers(deps = {}) {
                 return res.status(401).json({ success: false, error: GENERIC_VERIFY_ERROR });
             }
             const oldToken = user.token;
+            // SECURITY M1: tokenVersion bump + passwordChangedAt —
+            // reset se pehle ke saare bearer tokens mar jate hain,
+            // sirf stored wala nahi.
             await UserModel.updateOne(
                 { _id: user._id },
-                { $set: { passwordHash: authController.hashPassword(plainPassword), token: '' } }
+                { $set: { passwordHash: authController.hashPassword(plainPassword), token: '', passwordChangedAt: new Date() }, $inc: { tokenVersion: 1 } }
             );
             // Revoke ALL sessions: every PWA refresh family + the stored
             // Android JWT, so no pre-reset session survives the reset.
